@@ -137,15 +137,19 @@ export type ChatAttachment = { "attachment_id": string; "workspace_id": string; 
 export type ChatAttachmentResource = { "data": ChatAttachment; [key: string]: unknown };
 export type ChatAttachmentCollection = { "data": { "attachments": Array<ChatAttachment>; [key: string]: unknown }; [key: string]: unknown };
 export type ChatAttachmentUploadRequest = { "file": Blob };
-export type ChatMessageRequest = { "message": string; "attachment_ids"?: Array<string>; "model"?: string; "strict_model"?: boolean; [key: string]: unknown };
-export type ChatMessageAccepted = { "status": "accepted"; "turn_id": string; "attachment_ids"?: Array<string>; [key: string]: unknown };
+export type ChatMessageRequest = { "message": string; "attachment_ids"?: Array<string>; "model"?: string; "strict_model"?: boolean; "anonymize"?: boolean; "dictionary"?: { [key: string]: string }; [key: string]: unknown };
+export type ChatMessageAccepted = { "status": "accepted"; "turn_id": string; "attachment_ids"?: Array<string>; "anonymize"?: true; [key: string]: unknown };
+export type DictionaryRecoveryResponse = (ChatDictionaryResponse | TurnDictionaryResponse);
+export type ChatDictionaryResponse = { "chat_id": string; "dictionary": PIIDictionary; "dictionary_revision": number };
+export type TurnDictionaryResponse = { "chat_id": string; "turn_id": string; "dictionary_delta": PIIDictionary; "dictionary_revision": number };
+export type PIIDictionary = { [key: string]: string };
 export type TurnAccepted = { "turn_id": string; [key: string]: unknown };
 export type ToolOutputRequest = { "call_id": string; "output": string; "is_error"?: boolean; [key: string]: unknown };
 export type ApprovalRequest = { "approval_id": string; "approve": boolean; "reason"?: string; [key: string]: unknown };
 export type SteerRequest = { "text": string; "target_agent_id"?: string | null; [key: string]: unknown };
 export type ForkChatRequest = { "destination_chat_id": string; [key: string]: unknown };
 export type ChatForked = { "source_chat_id": string; "destination_chat_id": string; [key: string]: unknown };
-export type OrchestratorContextItem = { "kind": "compacted" | "assistant"; "turn_id"?: string | null; "content": string; [key: string]: unknown };
+export type OrchestratorContextItem = { "kind": "compacted" | "assistant"; "turn_id"?: string | null; "content": string; "tool_calls"?: Array<{ "id": string; "name": string; "arguments": string }>; [key: string]: unknown };
 export type RestoreChatRequest = { "orchestrator_context": Array<OrchestratorContextItem>; [key: string]: unknown };
 export type RestoreChatAccepted = { "status": "restored"; "turn_id": string | null; [key: string]: unknown };
 export type Capabilities = { "protocol_version": 3; "families": Array<"turn" | "agent" | "chat" | "task">; "event_types": Array<string>; "tool_kinds": Array<"server" | "client" | "knowledge" | "code">; "features": Array<string>; "contract_version": 3; "supported_contract_versions": Array<2 | 3>; "legacy_v2_mode": "historical_reads_replay_only"; [key: string]: unknown };
@@ -272,6 +276,8 @@ export type StartIndependentJobParams = { "chat_id": string; body: IndependentJo
 export type StartIndependentJobResult = IndependentJobReceipt;
 export type SendChatMessageParams = { "chat_id": string; "idempotencyKey"?: string; body: ChatMessageRequest };
 export type SendChatMessageResult = ChatMessageAccepted;
+export type RecoverChatDictionaryParams = { "chat_id": string; "turn_id"?: string };
+export type RecoverChatDictionaryResult = DictionaryRecoveryResponse;
 export type StreamChatEventsParams = { "chat_id": string; "after"?: number };
 export type StreamChatEventsResult = Response;
 export type CancelChatTurnParams = { "chat_id": string };
@@ -478,6 +484,8 @@ export class GeneratedClient {
  startIndependentJob(params: StartIndependentJobParams, options: RequestOptions = {}): Promise<StartIndependentJobResult> { return this.transport.request(operations.startIndependentJob, params, options); }
  /** Send a message and start a turn */
  sendChatMessage(params: SendChatMessageParams, options: RequestOptions = {}): Promise<SendChatMessageResult> { return this.transport.request(operations.sendChatMessage, params, options); }
+ /** Recover the current or turn dictionary */
+ recoverChatDictionary(params: RecoverChatDictionaryParams, options: RequestOptions = {}): Promise<RecoverChatDictionaryResult> { return this.transport.request(operations.recoverChatDictionary, params, options); }
  /** Stream chat events */
  streamChatEvents(params: StreamChatEventsParams, options: RequestOptions = {}): Promise<StreamChatEventsResult> { return this.transport.request(operations.streamChatEvents, params, options); }
  /** Cancel the active turn */
@@ -659,7 +667,7 @@ export class GeneratedClient {
  readonly attachments = { upload: this.uploadChatAttachment.bind(this), list: this.listChatAttachments.bind(this), get: this.getChatAttachment.bind(this), retry: this.retryChatAttachment.bind(this), delete: this.deleteChatAttachment.bind(this), download: this.downloadChatAttachment.bind(this) };
  readonly workspaces = { create: this.createWorkspace.bind(this), list: this.listWorkspaces.bind(this), get: this.getWorkspace.bind(this), update: this.updateWorkspace.bind(this), delete: this.deleteWorkspace.bind(this) };
  readonly tools = { create: this.createProjectTool.bind(this), list: this.listProjectTools.bind(this), get: this.getProjectTool.bind(this), update: this.updateProjectTool.bind(this), delete: this.deleteProjectTool.bind(this) };
- readonly chats = { create: this.createChat.bind(this), list: this.listChats.bind(this), get: this.getChat.bind(this), update: this.updateChat.bind(this), delete: this.deleteChat.bind(this), sendMessage: this.sendChatMessage.bind(this), eventsResponse: this.streamChatEvents.bind(this), cancel: this.cancelChatTurn.bind(this), steer: this.steerChatTurn.bind(this), submitToolOutput: this.resolveChatTool.bind(this), submitApproval: this.resolveChatApproval.bind(this), deliver: this.deliverWorkflowResult.bind(this), delegate: this.delegateToTeam.bind(this), task: this.getDetachedTask.bind(this), cancelTask: this.cancelDetachedTask.bind(this), classifyPhase: this.classifyPhase.bind(this), classifyChoice: this.classifyChoice.bind(this), startJob: this.startIndependentJob.bind(this), fork: this.forkChat.bind(this), restore: this.restoreChat.bind(this) };
+ readonly chats = { create: this.createChat.bind(this), list: this.listChats.bind(this), get: this.getChat.bind(this), update: this.updateChat.bind(this), delete: this.deleteChat.bind(this), sendMessage: this.sendChatMessage.bind(this), recoverDictionary: this.recoverChatDictionary.bind(this), eventsResponse: this.streamChatEvents.bind(this), cancel: this.cancelChatTurn.bind(this), steer: this.steerChatTurn.bind(this), submitToolOutput: this.resolveChatTool.bind(this), submitApproval: this.resolveChatApproval.bind(this), deliver: this.deliverWorkflowResult.bind(this), delegate: this.delegateToTeam.bind(this), task: this.getDetachedTask.bind(this), cancelTask: this.cancelDetachedTask.bind(this), classifyPhase: this.classifyPhase.bind(this), classifyChoice: this.classifyChoice.bind(this), startJob: this.startIndependentJob.bind(this), fork: this.forkChat.bind(this), restore: this.restoreChat.bind(this) };
  readonly chatCrons = { list: this.listChatCrons.bind(this), get: this.getChatCron.bind(this), update: this.updateChatCron.bind(this), delete: this.deleteChatCron.bind(this) };
  readonly completions = { list: this.listCompletions.bind(this), get: this.getCompletion.bind(this) };
  readonly projectSkills = { list: this.listProjectSkills.bind(this), create: this.createProjectSkill.bind(this), get: this.getProjectSkill.bind(this), update: this.updateProjectSkill.bind(this), delete: this.deleteProjectSkill.bind(this) };

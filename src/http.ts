@@ -2,6 +2,7 @@ import { validateChoiceRequest, validateNativeCorrelation } from './native-contr
 import type { ChoiceClassificationRequest } from './generated.js';
 import { CompatibilityError, hasCapabilityFeature, validateBackgroundRequest, validateResponse, validateHttpRequest, validateHttpResponse, type ContractVersion } from './contract.js';
 import { apiError, EnvaiError, ProtocolError, TransportError } from './errors.js';
+import { assertDictionaryScope, assertPrivacyAcceptance, prepareMessagePrivacy } from './privacy.js';
 import { isProjectResourceOperation, prepareProjectLogResponse, validateProjectResourceRequest } from './project-resources.js';
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 export interface RequestOptions { signal?: AbortSignal; headers?: HeadersInit; }
@@ -90,9 +91,17 @@ export class HttpTransport {
     if (['createApiKey', 'listApiKeys', 'deleteApiKey'].includes(operation.id)) throw new CompatibilityError('API key management is unsupported by the project-key SDK; use an authenticated human console session with CSRF protection');
     const values = params as Record<string, unknown>;
     const projectResource = isProjectResourceOperation(operation.id);
+    const recovery = operation.id === 'recoverChatDictionary';
+    const message = operation.id === 'sendChatMessage';
+    if (recovery && this.contractVersion !== 3) throw new CompatibilityError('Dictionary recovery requires contract 3');
+    const wireMessage = message ? JSON.stringify(values.body) : undefined;
+    const protectedMessage = message && prepareMessagePrivacy(wireMessage, values.body, values);
+    const privateOperation = protectedMessage || recovery;
     if (projectResource && this.contractVersion === 2) throw new CompatibilityError('Contract 2 is historical read-only; project resources require contract 3');
     if (projectResource) validateProjectResourceRequest(operation.id, values, operation.parameters);
-    if (this.strictValidation || projectResource) validateHttpRequest(operation.id, values, this.contractVersion);
+    const recoveryScope = recovery ? { chat_id: values.chat_id, turn_id: values.turn_id } : undefined;
+    if (recoveryScope) validateHttpRequest(operation.id, recoveryScope, this.contractVersion);
+    if (!protectedMessage && (this.strictValidation || projectResource)) validateHttpRequest(operation.id, values, this.contractVersion);
     validateBackgroundRequest(operation.id, values.body);
     if (operation.id === "classifyChoice") validateChoiceRequest(values.body as ChoiceClassificationRequest);
     const sourceMode = operation.id === 'uploadWikiSource' ? sourceProcessing((values.body as { processing?: unknown } | undefined)?.processing) : undefined;
@@ -168,15 +177,16 @@ export class HttpTransport {
           else if (value !== undefined && value !== null) data.append(key, typeof value === 'string' ? value : JSON.stringify(value));
         }
         headers.delete('content-type'); body = data;
-      } else { headers.set('content-type', 'application/json'); body = JSON.stringify(values.body); }
+      } else { headers.set('content-type', 'application/json'); body = message ? wireMessage : JSON.stringify(values.body); }
     }
     const attachmentIds = operation.id === 'sendChatMessage' ? (values.body as { attachment_ids?: string[] } | undefined)?.attachment_ids ?? [] : [];
     if (attachmentIds.length && !headers.has('Idempotency-Key')) throw new TypeError('Attachment messages require Idempotency-Key');
     let independentJobs = false;
-    if (negotiated && (operation.method !== 'GET' || backgroundFeature)) {
+    if (negotiated && (operation.method !== 'GET' || backgroundFeature || recovery)) {
       const capabilities = await this.negotiate(options);
       independentJobs = hasCapabilityFeature(capabilities.features, "independent_jobs");
       const required = [backgroundFeature];
+      if (privateOperation) required.push('pii_anonymization');
       if (this.nativeTasks && atp) required.push('detached_background');
       const request = values.body as { strict_model?: boolean; notify_origin?: boolean; origin_turn_id?: string } | undefined;
       if (operation.id === 'deliverWorkflowResult' && !request?.origin_turn_id) required.push('originless_deliveries');
@@ -198,12 +208,14 @@ export class HttpTransport {
       let response: Response | undefined;
       this.observe({ kind: 'request.start', operation: operation.id, method: operation.method, attempt });
       try {
-        response = await this.#fetch(url, { method: operation.method, headers, body, signal, redirect: 'manual' });
+        response = await this.#fetch(url, { method: operation.method, headers, body, signal, redirect: 'manual', ...(privateOperation || operation.id === 'negotiateContract' ? { cache: 'no-store' as const } : {}) });
         if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw new ProtocolError('Redirect refused; credentials and signed URLs must not be forwarded'); }
         if (!response.ok) {
-          let data: unknown; try { data = await response.json(); } catch { data = null; }
-          if (negotiated && (response.status === 426 || response.status === 404 && atp && !backgroundFeature || (data as { error?: { code?: string } } | null)?.error?.code === 'unsupported_contract_version')) throw new CompatibilityError('Selected Envai contract is not supported by this server');
-          throw apiError(response.status, data, response.headers.get('x-request-id'));
+          let data: unknown;
+          if (!privateOperation) { try { data = await response.json(); } catch { data = null; } }
+          else await response.body?.cancel();
+          if (negotiated && (response.status === 426 || response.status === 404 && atp && !backgroundFeature && !recovery || (data as { error?: { code?: string } } | null)?.error?.code === 'unsupported_contract_version')) throw new CompatibilityError('Selected Envai contract is not supported by this server');
+          throw apiError(response.status, data, privateOperation ? null : response.headers.get('x-request-id'));
         }
         if (negotiated && response.headers.get('X-Envai-Contract-Version') !== String(this.contractVersion)) { await response.body?.cancel(); throw new CompatibilityError('Missing or mismatched contract acknowledgment; mutation outcome may be unknown'); }
         if (atp && this.nativeTasks && response.headers.get('X-Envai-Extensions') !== 'native-tasks-v1') { await response.body?.cancel(); throw new CompatibilityError('Missing or mismatched native extension acknowledgment; mutation outcome may be unknown'); }
@@ -211,6 +223,21 @@ export class HttpTransport {
         if (operation.mode === 'empty') return undefined as T;
         let data: unknown;
         try { data = await response.json(); } catch { throw new ProtocolError('Invalid JSON response'); }
+        if (privateOperation) {
+          if (protectedMessage) assertPrivacyAcceptance(response.status, data);
+          try {
+            validateHttpResponse(operation.id, response.status, data, this.contractVersion);
+          } catch {
+            throw new ProtocolError('Invalid protected response; raw payload omitted');
+          }
+          if (recoveryScope) {
+            if (response.headers.get('Cache-Control')?.trim().toLowerCase() !== 'no-store') {
+              throw new ProtocolError('Dictionary response did not confirm no-store');
+            }
+            assertDictionaryScope(data, recoveryScope);
+          }
+          return data as T;
+        }
         data = prepareProjectLogResponse(operation.id, data, values);
         if(this.strictValidation) validateHttpResponse(operation.id,response.status,data,this.contractVersion);
         if (operation.unwrap) {

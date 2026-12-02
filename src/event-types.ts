@@ -1,15 +1,19 @@
 // Generated from events.json. Do not edit.
 import type { LegacyAtpEnvelope, LegacyKnownEvent, LegacyEventType } from "./legacy-event-types.js";
 export type AtpEnvelope = { "v": 3; "id": string; "seq": number; "ts": string; "chat_id": string; "turn_id": (string | null); "agent": (AtpAgent | null); "type": string; "data": { [key: string]: unknown }; [key: string]: unknown };
+export type AtpDictionary = { [key: string]: string };
 export type AtpAgent = { "instance_id": string; "name": string; "role": string; "parent_id": string | null; "model"?: string; [key: string]: unknown };
 export type AtpUsage = { "input_tokens": number; "output_tokens": number; "cost_usd": number | null; "duration_ms": number; "sprite_ms"?: number; "sprite_ram_gb_ms"?: number; "tool_calls"?: number; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost; [key: string]: unknown };
 export type AtpToolKind = "server" | "client" | "knowledge" | "code";
 export type AtpPing = {  };
 export type AtpChatTitleUpdated = { "title": string };
 export type AtpTurnStarted = { "turn_id": string; "input": string; "source"?: "user" | "cron"; "attachments"?: Array<AtpChatAttachmentManifestEvent> };
-export type AtpTurnCompleted = { "turn_id": string; "usage": AtpUsage; "cost": number | null; "chat_usage": AtpUsage; "chat_cost": number | null; "finish_reason": string; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost };
-export type AtpTurnCancelled = { "turn_id": string; "reason": string; "usage": AtpUsage; "cost": number | null; "chat_usage": AtpUsage; "chat_cost": number | null; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost };
-export type AtpTurnFailed = { "turn_id": string; "code": string; "message": string; "usage": AtpUsage; "cost": number | null; "chat_usage": AtpUsage; "chat_cost": number | null; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost };
+export type AtpTurnCompleted = { "turn_id": string; "usage": AtpUsage; "cost": number | null; "chat_usage": AtpUsage; "chat_cost": number | null; "finish_reason": string; "anonymize"?: true; "dictionary_revision"?: number; "dictionary_delta"?: AtpDictionary; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost };
+export type AtpTurnCancelled = { "turn_id": string; "reason": string; "anonymize"?: true; "dictionary_revision"?: number; "dictionary_delta"?: AtpDictionary; "usage": AtpUsage; "cost": number | null; "chat_usage": AtpUsage; "chat_cost": number | null; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost };
+export type AtpTurnFailed = { "turn_id": string; "code": string; "message": string; "anonymize"?: true; "dictionary_revision"?: number; "dictionary_delta"?: AtpDictionary; "usage": AtpUsage; "cost": number | null; "chat_usage": AtpUsage; "chat_cost": number | null; "billing"?: AtpBillingState; "usage_cost"?: AtpUsageCost };
+export type AtpTurnAnonymizationStarted = { "turn_id": string };
+export type AtpTurnAnonymizationFinished = { "turn_id": string; "status": "succeeded" | "failed" | "cancelled" };
+export type AtpTurnDictionaryDelta = { "turn_id": string; "dictionary_delta": AtpDictionary; "dictionary_revision": number };
 export type AtpTurnSteered = { "turn_id": string; "text": string; "target_agent_id"?: string };
 export type AtpAgentStarted = { "name": string; "role": string; "model": string; "parent_id": string | null };
 export type AtpAgentPlan = { "plan": string };
@@ -21,7 +25,7 @@ export type AtpAgentDelegated = { "child_instance_id": string; "child_name": str
 export type AtpAgentToolStart = { "call_id": string; "tool_name": string; "kind": AtpToolKind; "args": { [key: string]: unknown } };
 export type AtpAgentToolDelta = { "call_id": string; "delta": string };
 export type AtpAgentToolComplete = { "call_id": string; "result": (string | { [key: string]: unknown } | Array<unknown> | number | boolean | null); "is_error": boolean; "usage": AtpUsage };
-export type AtpAgentToolRequest = { "call_id": string; "tool_name": string; "kind": "client"; "args": { [key: string]: unknown }; "signature": { "alg": "EdDSA"; "kid": string; "sig": string } };
+export type AtpAgentToolRequest = { "call_id": string; "tool_name": string; "kind": "client"; "args": { [key: string]: unknown }; "signature": { "alg": "EdDSA"; "kid": string; "sig": string; "scoped"?: { "version": 1; "kid": string; "sig": string } } };
 export type AtpAgentToolResult = { "call_id": string; "output": string; "is_error": boolean };
 export type AtpAgentEscalate = { "escalation_id": string; "agent_id": string; "reason": string; "tool_name": string; "args": { [key: string]: unknown } };
 export type AtpAgentEscalationResult = { "escalation_id": string; "approve": boolean; "reason": string };
@@ -54,6 +58,9 @@ export interface EventDataMap {
 "turn.completed": AtpTurnCompleted;
 "turn.cancelled": AtpTurnCancelled;
 "turn.failed": AtpTurnFailed;
+"turn.anonymization.started": AtpTurnAnonymizationStarted;
+"turn.anonymization.finished": AtpTurnAnonymizationFinished;
+"turn.dictionary.delta": AtpTurnDictionaryDelta;
 "turn.steered": AtpTurnSteered;
 "agent.started": AtpAgentStarted;
 "agent.plan": AtpAgentPlan;
@@ -92,4 +99,4 @@ export type EventType = keyof EventDataMap;
 export type KnownEvent<T extends EventType = EventType> = { [K in T]: AtpEnvelope & { known: true; type: K; data: EventDataMap[K] } }[T] | LegacyKnownEvent<Extract<T, LegacyEventType>>;
 export type UnknownEvent = (AtpEnvelope | LegacyAtpEnvelope) & { known: false };
 export type ATPEvent = KnownEvent | UnknownEvent;
-export const knownEventTypes = ["ping","chat.title.updated","turn.started","turn.completed","turn.cancelled","turn.failed","turn.steered","agent.started","agent.plan","agent.text.delta","agent.text.done","agent.reasoning.delta","agent.reasoning.done","agent.delegated","agent.tool.start","agent.tool.delta","agent.tool.complete","agent.tool.request","agent.tool.result","agent.escalate","agent.escalation.result","agent.artifact","agent.context.compacting","agent.context.compacted","agent.done","agent.failed","approval.request","approval.response","approval.expire","task.started","task.event","task.completed","task.failed","task.cancelled","chat.delivery.queued","chat.delivery.delivered","chat.cron.wakeup","billing.limit_reached","billing.credit_exhausted"] as const;
+export const knownEventTypes = ["ping","chat.title.updated","turn.started","turn.completed","turn.cancelled","turn.failed","turn.anonymization.started","turn.anonymization.finished","turn.dictionary.delta","turn.steered","agent.started","agent.plan","agent.text.delta","agent.text.done","agent.reasoning.delta","agent.reasoning.done","agent.delegated","agent.tool.start","agent.tool.delta","agent.tool.complete","agent.tool.request","agent.tool.result","agent.escalate","agent.escalation.result","agent.artifact","agent.context.compacting","agent.context.compacted","agent.done","agent.failed","approval.request","approval.response","approval.expire","task.started","task.event","task.completed","task.failed","task.cancelled","chat.delivery.queued","chat.delivery.delivered","chat.cron.wakeup","billing.limit_reached","billing.credit_exhausted"] as const;

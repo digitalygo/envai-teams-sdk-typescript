@@ -204,6 +204,33 @@ export const operations = {
     "mode": "json",
     "unwrap": false
   },
+  "recoverChatDictionary": {
+    "id": "recoverChatDictionary",
+    "method": "GET",
+    "path": "/atp/v3/chats/{chat_id}/dictionary",
+    "public": false,
+    "origin": false,
+    "parameters": [
+      {
+        "name": "chat_id",
+        "in": "path",
+        "required": true
+      },
+      {
+        "name": "X-Envai-Contract-Version",
+        "in": "header",
+        "required": true
+      },
+      {
+        "name": "turn_id",
+        "in": "query",
+        "required": false
+      }
+    ],
+    "bodyRequired": false,
+    "mode": "json",
+    "unwrap": false
+  },
   "streamChatEvents": {
     "id": "streamChatEvents",
     "method": "GET",

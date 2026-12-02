@@ -1,6 +1,6 @@
 # HTTP operation inventory
 
-Full source snapshot: API 3.0.0, 147 server operations, pinned to backend commit `cc1ca7f7384bc7dd86f277d026e9c4f88386491b`. Reviewed SDK allowlist: 92 operations, of which 89 are callable and 3 API-key management compatibility stubs reject before HTTP. Human administration, company financial and internal server operations are not generated. The 14 project-key operations at the end of the table are unreleased source additions; the `1.0.0-alpha.5` manifest is their baseline, not a release that contains them. Project resource operations require contract 3 and reject contract 2 before HTTP. Paths are relative to /api/v1 except the two origin-level public JWKS routes. ATP v3, completion and authenticated source/wiki routes require negotiation. Explicit legacy methods require read-only contract 2.
+Full source snapshot: API 3.0.0, 148 server operations, pinned to backend commit `6b5c4f776d67b10b819a60c6295c6b5889017afb`. Reviewed SDK allowlist: 93 operations, of which 90 are callable and 3 API-key management compatibility stubs reject before HTTP. Human administration, company financial and internal server operations are not generated. The 14 project-key operations at the end of the table are unreleased source additions; the `1.0.0-alpha.5` manifest is their baseline, not a release that contains them. Project resource operations require contract 3 and reject contract 2 before HTTP. Paths are relative to /api/v1 except the two origin-level public JWKS routes. ATP v3, completion and authenticated source/wiki routes require negotiation. Explicit legacy methods require read-only contract 2.
 
 | Operation ID / client method | HTTP | Path | Bearer |
 | --- | --- | --- | --- |
@@ -12,6 +12,7 @@ Full source snapshot: API 3.0.0, 147 server operations, pinned to backend commit
 | classifyChoice | POST | `/atp/v3/chats/{chat_id}/classify-choice` | Yes |
 | startIndependentJob | POST | `/atp/v3/chats/{chat_id}/jobs` | Yes |
 | sendChatMessage | POST | `/atp/v3/chats/{chat_id}/messages` | Yes |
+| recoverChatDictionary | GET | `/atp/v3/chats/{chat_id}/dictionary` | Yes (contract 3 and `pii_anonymization`) |
 | streamChatEvents | GET | `/atp/v3/chats/{chat_id}/events` | Yes |
 | cancelChatTurn | POST | `/atp/v3/chats/{chat_id}/cancel` | Yes |
 | steerChatTurn | POST | `/atp/v3/chats/{chat_id}/steer` | Yes |
