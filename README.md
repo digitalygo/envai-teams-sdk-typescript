@@ -1,6 +1,6 @@
 # Envai Teams TypeScript SDK
 
-A Node.js 22+ ESM client for the current Envai Teams **alpha** API. It includes typed primitives for a reviewed **92-operation HTTP surface** (89 callable operations plus 3 unsupported API-key compatibility stubs), all **39 ATP event types**, async SSE streams, turn helpers, and opt-in signed client tools.
+A Node.js 22+ ESM client for the Envai Teams **alpha** API and #50 candidate. It includes typed primitives for a reviewed **93-operation HTTP surface** (90 callable operations plus 3 unsupported API-key compatibility stubs), all **42 ATP event types**, async SSE streams, turn helpers, and opt-in signed client tools.
 
 **Status:** alpha prerelease available as a [GitHub release archive](https://github.com/digitalygo/envai-teams-sdk-typescript/releases/tag/v1.0.0-alpha.1). The package is not currently published to the npm registry. Prerelease APIs may change; review upgrades deliberately. API compatibility limits are described below.
 
@@ -119,7 +119,7 @@ V3 duplicate sequence numbers are suppressed; finite legacy replay instead rejec
 
 ## Per-turn model selection
 
-Unreleased source, verified with offline tests and fake providers only. The contracts are fixed at `digitalygo/envai-teams` commit `cc1ca7f7384bc7dd86f277d026e9c4f88386491b`; that is a source pin, not a claim about any deployed server.
+Unreleased source, verified with offline tests and fake providers only. The contracts are fixed at `digitalygo/envai-teams` commit `6b5c4f776d67b10b819a60c6295c6b5889017afb`; that is a source pin, not a claim about any deployed server.
 
 Set `model` in the message body to pin the root orchestrator model for that one turn. `sendChatMessage`, `sendAndStream` and `sendAndWait` all take it:
 
@@ -146,6 +146,40 @@ const next = await client.sendAndWait(chat.id, { message: 'And the risks?' });
 - `agent.started` data `model` and the agent envelope `model` report the selected logical id. On `agent.done`, `requested_model` (the logical request) and `model` (the provider-reported model) are separate fields and can differ. Their existing native-task gating is unchanged.
 - Server restart or eviction loses the resident buffer with no paid rerun; completion terminal snapshot metadata is available only when recorded. Reconcile with the original key and policy.
 - Only chat messages select a model. Jobs, delegation, deliveries and wiki endpoints have no model selection.
+
+## Protected turns (ATP v3)
+
+Use `anonymize: true` explicitly. The SDK requires the server's
+`pii_anonymization` capability before sending and checks that HTTP 202 explicitly
+confirms protection. A missing acknowledgment means the outcome is uncertain:
+the SDK does not retry or fall back to an ordinary turn. An opt-in request must
+not include native original attachments. This source is tested against synthetic
+fixtures for Teams #50; use it only with a compatible fleet, not a mixed-version
+rollout that can silently ignore protected request fields.
+
+```ts
+const result = await client.sendAndWait(chatId, {
+  message: 'Summarize the note for [CITY_1].',
+  anonymize: true,
+  dictionary: { '[CITY_1]': 'Example city' },
+});
+const recovered = await client.chats.recoverDictionary({ chat_id: chatId, turn_id: result.turnId });
+```
+
+The optional dictionary is a seed overlay, not a substitute for server-side
+anonymization. The SDK decodes anonymization start/finish, dictionary deltas,
+and terminal privacy fields. Recover either the chat dictionary or one turn's
+delta; responses are validated and bound to the exact requested chat and turn.
+Dictionaries can contain original personal data. Do not log, expose, or persist
+dictionary values without applying your application's privacy policy.
+
+A protected foreground tool request passed to the tracked turn helper uses
+scoped verification, with no legacy fallback. Low-level consumers resuming
+protected turns can call `runner.acceptScoped(event, chatId, turnId)` for the
+foreground tool request and send non-request lifecycle events through
+`runner.accept(event)`. Ordinary turns and detached tools retain their existing
+behavior. If following a protected turn with a low-level stream, set an
+appropriate `maxFrameBytes` for larger dictionary frames.
 
 ## Signed client tools
 
@@ -220,7 +254,7 @@ The bundled contracts describe API 3.0.0 and negotiated ATP v3. Exact source has
 
 ## Development and provenance
 
-`npm run generate` deterministically regenerates 242 HTTP models, request/response types, operation primitives, and 39 event payload types from both pinned contracts. SSE, cryptography, tools, and helpers remain handwritten. `npm run check:generated` fails on drift without rewriting files. The original v2 snapshots retain provenance in `testdata/contracts/provenance.json`; current shared v3/wiki sources are identified in `contracts/manifest.json`. `sources` preserves their original commit/path, byte count, SHA-256 and Git blob SHA. `generated_fixtures` separately identifies SDK-authored conformance cases and generated OpenAPI JSON. Public guides are SDK documentation, not copied contract sources. Tests verify every retained source and fixture hash.
+`npm run generate` deterministically regenerates 248 HTTP models, request/response types, operation primitives, and 42 event payload types from both pinned contracts. SSE, cryptography, tools, and helpers remain handwritten. `npm run check:generated` fails on drift without rewriting files. The original v2 snapshots retain provenance in `testdata/contracts/provenance.json`; current shared v3/wiki sources are identified in `contracts/manifest.json`. `sources` preserves their original commit/path, byte count, SHA-256 and Git blob SHA. `generated_fixtures` separately identifies SDK-authored conformance cases and generated OpenAPI JSON. Public guides are SDK documentation, not copied contract sources. Tests verify every retained source and fixture hash.
 
 Tests make no live Envai requests and need no credentials. CI typechecks the runtime and examples, verifies generation, tests the reviewed SDK surface plus schema/SSE/signature/state-machine conformance, enforces at least 95% line/function and 90% branch coverage, and smoke-tests the packed archive on Node 22 and 24. Signature fixtures use public RFC 8032 test-key material only, never account credentials or production signing keys.
 
@@ -242,7 +276,7 @@ Set `strictValidation: true` on `EnvaiClient` to validate every canonical HTTP o
 
 ### Independent jobs and finite choices
 
-The native surface is pinned to Envai commit `cc1ca7f7384bc7dd86f277d026e9c4f88386491b`, the same backend commit as the six bundled shared contracts. Native extensions remain opt-in and default to disabled. Capability discovery is read-only; admission requires `independent_jobs`, choice classification requires `finite_choice_classification`, and delivery without an origin requires `originless_deliveries`. Explicit `strict_model: true` also requires `strict_model`.
+The native surface is pinned to Envai commit `6b5c4f776d67b10b819a60c6295c6b5889017afb`, the same backend commit as the six bundled shared contracts. Native extensions remain opt-in and default to disabled. Capability discovery is read-only; admission requires `independent_jobs`, choice classification requires `finite_choice_classification`, and delivery without an origin requires `originless_deliveries`. Explicit `strict_model: true` also requires `strict_model`.
 
 Independent jobs start without a parent turn. Their receipt identifies the initial coordinator; final task `output` and `result_turn_id` identify the completed job. Task snapshots keep the required `origin_turn_id` key with the empty string for independent jobs. Missing origin is invalid. Keep the execution chat’s native SSE subscription and client-tool runner alive while waiting; polling helpers do not execute tools.
 
@@ -262,7 +296,7 @@ const selected = await client.chats.classifyChoice({ chat_id: chatId, body: {
 
 ## Project tenancy cutover
 
-This SDK embeds the complete 147-operation server OpenAPI snapshot but generates only the explicit, reviewed 92-operation SDK allowlist in `scripts/sdk-operations.json` (89 callable operations plus 3 API-key compatibility stubs). It does not expose human administration, company financial, internal service, or human-session APIs. The three API-key management methods remain discoverable for compatibility but always throw `CompatibilityError` before HTTP, including without a configured bearer key. Use the human console to manage keys.
+This SDK embeds the complete 148-operation server OpenAPI snapshot but generates only the explicit, reviewed 93-operation SDK allowlist in `scripts/sdk-operations.json` (90 callable operations plus 3 API-key compatibility stubs). It does not expose human administration, company financial, internal service, or human-session APIs. The three API-key management methods remain discoverable for compatibility but always throw `CompatibilityError` before HTTP, including without a configured bearer key. Use the human console to manage keys.
 
 Use a **project API key**. `Workspace`, `Chat`, `Agent`, and `Team` now expose `project_id` and nullable `created_by_user_id`, not a user owner. `Completion` includes immutable `project_id` and `api_key_id`, while `user_id` is nullable audit provenance. Pre-tenancy v3 payloads are intentionally rejected by current strict validation; frozen v2 historical reads retain their older schema.
 

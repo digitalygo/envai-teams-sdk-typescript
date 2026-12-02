@@ -54,7 +54,9 @@ Capability discovery retains its compatibility rules in strict mode: valid boole
 
 ## Project tenancy cutover
 
-This SDK embeds the complete 147-operation server OpenAPI snapshot but generates only the explicit, reviewed 92-operation SDK allowlist in `scripts/sdk-operations.json` (89 callable operations plus 3 API-key compatibility stubs). It does not expose human administration, company financial, internal service, or human-session APIs. The three API-key management methods remain discoverable for compatibility but always throw `CompatibilityError` before HTTP, including without a configured bearer key. Use the human console to manage keys.
+This SDK embeds the complete 148-operation server OpenAPI snapshot but generates only the explicit, reviewed 93-operation SDK allowlist in `scripts/sdk-operations.json` (90 callable operations plus 3 API-key compatibility stubs). It does not expose human administration, company financial, internal service, or human-session APIs. The three API-key management methods remain discoverable for compatibility but always throw `CompatibilityError` before HTTP, including without a configured bearer key. Use the human console to manage keys.
+
+For protected sends and bounded dictionary recovery, see [Protected turns](../README.md#protected-turns-atp-v3). The protected contract requires capability confirmation and does not fall back to ordinary sends.
 
 Use a **project API key**. `Workspace`, `Chat`, `Agent`, and `Team` now expose `project_id` and nullable `created_by_user_id`, not a user owner. `Completion` includes immutable `project_id` and `api_key_id`, while `user_id` is nullable audit provenance. Pre-tenancy v3 payloads are intentionally rejected by current strict validation; frozen v2 historical reads retain their older schema.
 
@@ -62,7 +64,7 @@ Tools are now shared within the key's **project**, not across the creator's proj
 
 ## Project resources
 
-Source additions on `feature/user-company-projects` are unreleased. The `1.0.0-alpha.5` manifest is the baseline, not a release containing them. The contracts are pinned to backend commit `cc1ca7f7384bc7dd86f277d026e9c4f88386491b` across six shared schema files; see `contracts/manifest.json`. They add 14 project-key operations, all callable with a project API key under contract 3 (contract 2 raises `CompatibilityError` before HTTP):
+Source additions on `feature/user-company-projects` are unreleased. The `1.0.0-alpha.5` manifest is the baseline, not a release containing them. The contracts are pinned to backend commit `6b5c4f776d67b10b819a60c6295c6b5889017afb` across six shared schema files; see `contracts/manifest.json`. They add 14 project-key operations, all callable with a project API key under contract 3 (contract 2 raises `CompatibilityError` before HTTP):
 
 | Area | Operations | Convenience group |
 | --- | --- | --- |

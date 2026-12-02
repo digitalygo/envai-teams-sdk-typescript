@@ -21,11 +21,26 @@ export function parseEvent(raw: string | unknown, contractVersion: 2 | 3 = 3): A
   if (typeof raw === 'string') { try { value = JSON.parse(raw); } catch { throw new ProtocolError('Invalid SSE JSON', raw); } }
   if (!value || typeof value !== 'object') throw new ProtocolError('Invalid ATP envelope', value);
   const object = value as Record<string, unknown>;
-  if ((object.v !== 2 && object.v !== 3) || (contractVersion === 2 && object.v !== 2)) throw new ProtocolError('Unsupported ATP version', value);
-  if (!Number.isSafeInteger(object.seq)) throw new ProtocolError('Unsafe ATP sequence number', value);
+  const payload = object.data as Record<string, unknown> | null;
+  const privacyEvent = object.type === 'turn.dictionary.delta' || object.type === 'turn.anonymization.started' ||
+    object.type === 'turn.anonymization.finished';
+  const terminalEvent = object.type === 'turn.completed' || object.type === 'turn.cancelled' || object.type === 'turn.failed';
+  const privatePayload = privacyEvent || Boolean(terminalEvent && payload && typeof payload === 'object' &&
+    ('dictionary_delta' in payload || 'dictionary_revision' in payload || payload.anonymize === true));
+  const diagnostic = privatePayload ? undefined : value;
+  if ((object.v !== 2 && object.v !== 3) || (contractVersion === 2 && object.v !== 2) || (privatePayload && object.v !== 3)) throw new ProtocolError('Unsupported ATP version', diagnostic);
+  if (!Number.isSafeInteger(object.seq)) throw new ProtocolError('Unsafe ATP sequence number', diagnostic);
   const validate = validators[object.v as 2 | 3];
-  if (!validate(value)) throw new ProtocolError('Invalid ATP event: ' + ajv.errorsText(validate.errors?.slice(0, 3)), value);
-  if (object.data && typeof object.data === 'object' && 'turn_id' in object.data && (object.data as Record<string, unknown>).turn_id !== object.turn_id) throw new ProtocolError('Event turn_id disagrees with its payload', value);
+  if (!validate(value)) {
+    if (privatePayload) throw new ProtocolError('Invalid private ATP event; raw payload omitted');
+    throw new ProtocolError('Invalid ATP event: ' + ajv.errorsText(validate.errors?.slice(0, 3)), diagnostic);
+  }
+  if (payload && typeof payload === 'object' && 'dictionary_revision' in payload && privatePayload && !Number.isSafeInteger(payload.dictionary_revision)) {
+    throw new ProtocolError('Unsafe ATP dictionary revision');
+  }
+  if (payload && typeof payload === 'object' && 'turn_id' in payload && payload.turn_id !== object.turn_id) {
+    throw new ProtocolError('Event turn_id disagrees with its payload', diagnostic);
+  }
   return { ...object, known: known.has(String(object.type)) && (object.v === 3 || Object.hasOwn(legacy.$defs, String(object.type))) } as ATPEvent;
 }
 export function isEvent<T extends EventType>(event: ATPEvent, type: T): event is Extract<ATPEvent, { type: T; known: true }> { return event.known && event.type === type; }

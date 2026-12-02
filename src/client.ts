@@ -101,7 +101,12 @@ export class EnvaiClient extends GeneratedClient {
     if (this.transport.contractVersion !== 3) throw new CompatibilityError('Contract 2 cannot start a new turn');
     const controller = new AbortController();
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
-    const stream = this.events(chatId, { ...options, signal });
+    const protectedTurn = message.anonymize === true;
+    const stream = this.events(chatId, {
+      ...(protectedTurn ? { maxFrameBytes: 8 * 1024 * 1024 } : {}),
+      ...options,
+      signal,
+    });
     const unsubscribe = options.toolRunner?.onFailure?.(chatId,error=>controller.abort(error));
     const iterator = stream[Symbol.asyncIterator]();
     const replay: ATPEvent[] = [];
@@ -131,10 +136,21 @@ export class EnvaiClient extends GeneratedClient {
         if (next.done) throw new ProtocolError('Stream ended before terminal event');
         const event = next.value;
         if (event.turn_id !== accepted.turn_id) continue;
-        if (options.toolRunner && (!replayed || !replayCompleted && isToolRequest(event))) await options.toolRunner.accept(event);
+        if (options.toolRunner && (!replayed || !replayCompleted && isToolRequest(event))) {
+          if (accepted.anonymize === true && isEvent(event, 'agent.tool.request')) {
+            await options.toolRunner.acceptScoped(event, chatId, accepted.turn_id);
+          } else {
+            await options.toolRunner.accept(event);
+          }
+        }
         yield event;
         if (isTerminal(event)) return;
       }
+    } catch (error) {
+      if (protectedTurn && error instanceof ProtocolError && error.raw !== undefined) {
+        throw new ProtocolError('Invalid protected turn stream; raw payload omitted');
+      }
+      throw error;
     } finally { unsubscribe?.(); clearTimeout(timer); stream.close(); await iterator.return?.(); }
   }
   async sendAndWait(chatId: string, message: ChatMessageRequest, options: TurnOptions = {}): Promise<TurnResult> {
