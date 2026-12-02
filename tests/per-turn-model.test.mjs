@@ -118,7 +118,7 @@ test('model errors retain status and code with no mutation resend', async () => 
 test('catalog keeps selectable false and events preserve requested and observed model values', async () => {
  const entry = { id: model, object: 'model', created: 1, owned_by: 'z-ai', type: 'llm', deprecated: false, selectable: false, sunset_at: null };
  const catalog = { object: 'list', data: [entry], defaults: { orchestrator: model, subagent: model } };
- const c = client(async () => json(catalog));
+ const c = client(async () => json(catalog), { strictValidation: true });
  assert.deepEqual((await c.listModels()).data, [entry]);
  const started = event('agent.started'); started.data.model = model;
  assert.equal(parseEvent(started).data.model, model);
