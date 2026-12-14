@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { ProtocolError } from './errors.js';
-import { knownEventTypes, type ATPEvent, type EventType, type KnownEvent } from './event-types.js';
+import { knownEventTypes, type ATPEvent, type EventDataMap, type EventType, type KnownEvent } from './event-types.js';
 const schema = JSON.parse(readFileSync(new URL('../contracts/events.json', import.meta.url), 'utf8'));
 const legacy = JSON.parse(readFileSync(new URL('../contracts/events-v2.json', import.meta.url), 'utf8'));
 const ajv = new Ajv2020({ strict: false, strictNumbers: true, allErrors: true });
@@ -44,6 +44,36 @@ export function parseEvent(raw: string | unknown, contractVersion: 2 | 3 = 3): A
   return { ...object, known: known.has(String(object.type)) && (object.v === 3 || Object.hasOwn(legacy.$defs, String(object.type))) } as ATPEvent;
 }
 export function isEvent<T extends EventType>(event: ATPEvent, type: T): event is Extract<ATPEvent, { type: T; known: true }> { return event.known && event.type === type; }
+/** Outer task identity of a task.event wrapper. The inner event never replaces it. */
+export interface TaskEventEnvelope { task_id: string; origin_turn_id: string; event_type: string; event_payload: Record<string, unknown> }
+/** Decoded inner event of a task.event wrapper; an unknown inner type stays verbatim and untyped. */
+export type TaskEventInner =
+  | { [K in EventType]: { type: K; typed: true; payload: EventDataMap[K] } }[EventType]
+  | { type: string; typed: false; payload: unknown };
+const innerValidators = new Map<string, ReturnType<typeof ajv.compile>>();
+export function taskEventEnvelope(event: ATPEvent): TaskEventEnvelope | null {
+  if (event.type !== 'task.event') return null;
+  const data = event.data as Record<string, unknown> | null;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const { task_id, origin_turn_id, event_type, event_payload } = data;
+  if (typeof task_id !== 'string' || typeof origin_turn_id !== 'string' || typeof event_type !== 'string' || !event_payload || typeof event_payload !== 'object' || Array.isArray(event_payload)) return null;
+  return { task_id, origin_turn_id, event_type, event_payload: event_payload as Record<string, unknown> };
+}
+/**
+ * Decode the inner event of a task.event wrapper without losing the outer task identity.
+ * A known inner type is validated against its pinned contract definition; an unknown inner
+ * type is preserved verbatim and reported with typed false.
+ */
+export function taskEventInner(event: ATPEvent): TaskEventInner | null {
+  const envelope = taskEventEnvelope(event);
+  if (!envelope) return null;
+  if (!known.has(envelope.event_type) || !Object.hasOwn(schema.$defs, envelope.event_type)) return { type: envelope.event_type, typed: false, payload: envelope.event_payload };
+  let validate = innerValidators.get(envelope.event_type);
+  if (!validate) { validate = ajv.compile({ $ref: 'urn:envai:atp:v3#/$defs/' + envelope.event_type }); innerValidators.set(envelope.event_type, validate); }
+  if (!validate(envelope.event_payload)) throw new ProtocolError('Invalid task.event inner payload: ' + ajv.errorsText(validate.errors?.slice(0, 3)));
+  // The validator above uses the same event name as the generated data map.
+  return { type: envelope.event_type, typed: true, payload: envelope.event_payload } as TaskEventInner;
+}
 export function isTerminal(event: ATPEvent): event is KnownEvent<'turn.completed' | 'turn.failed' | 'turn.cancelled'> {
   return isEvent(event, 'turn.completed') || isEvent(event, 'turn.failed') || isEvent(event, 'turn.cancelled');
 }

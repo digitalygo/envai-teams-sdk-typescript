@@ -30,6 +30,7 @@ export type AtpAgentToolResult = { "call_id": string; "output": string; "is_erro
 export type AtpAgentEscalate = { "escalation_id": string; "agent_id": string; "reason": string; "tool_name": string; "args": { [key: string]: unknown } };
 export type AtpAgentEscalationResult = { "escalation_id": string; "approve": boolean; "reason": string };
 export type AtpAgentArtifact = { "artifact_id": string; "path"?: string; "generation_id"?: string; "expires_at"?: string; "name": string; "media_type": string; "size": number };
+export type AtpAgentArtifactMutation = { "artifact_id": string; "path": string; "operation": "created" | "updated" | "deleted" };
 export type AtpAgentContextCompacting = { "turn_id"?: string; "reason"?: string; "context_tokens"?: number; "threshold_tokens"?: number; "window_tokens"?: number; "threshold"?: number };
 export type AtpAgentContextCompacted = { "new_context": string; "turn_id"?: string; "context_tokens"?: number };
 export type AtpAgentDone = { "status": string; "summary": string; "usage": AtpUsage; "duration_ms": number; "requested_model"?: string; "model"?: string };
@@ -77,6 +78,7 @@ export interface EventDataMap {
 "agent.escalate": AtpAgentEscalate;
 "agent.escalation.result": AtpAgentEscalationResult;
 "agent.artifact": AtpAgentArtifact;
+"agent.artifact.mutation": AtpAgentArtifactMutation;
 "agent.context.compacting": AtpAgentContextCompacting;
 "agent.context.compacted": AtpAgentContextCompacted;
 "agent.done": AtpAgentDone;
@@ -99,4 +101,4 @@ export type EventType = keyof EventDataMap;
 export type KnownEvent<T extends EventType = EventType> = { [K in T]: AtpEnvelope & { known: true; type: K; data: EventDataMap[K] } }[T] | LegacyKnownEvent<Extract<T, LegacyEventType>>;
 export type UnknownEvent = (AtpEnvelope | LegacyAtpEnvelope) & { known: false };
 export type ATPEvent = KnownEvent | UnknownEvent;
-export const knownEventTypes = ["ping","chat.title.updated","turn.started","turn.completed","turn.cancelled","turn.failed","turn.anonymization.started","turn.anonymization.finished","turn.dictionary.delta","turn.steered","agent.started","agent.plan","agent.text.delta","agent.text.done","agent.reasoning.delta","agent.reasoning.done","agent.delegated","agent.tool.start","agent.tool.delta","agent.tool.complete","agent.tool.request","agent.tool.result","agent.escalate","agent.escalation.result","agent.artifact","agent.context.compacting","agent.context.compacted","agent.done","agent.failed","approval.request","approval.response","approval.expire","task.started","task.event","task.completed","task.failed","task.cancelled","chat.delivery.queued","chat.delivery.delivered","chat.cron.wakeup","billing.limit_reached","billing.credit_exhausted"] as const;
+export const knownEventTypes = ["ping","chat.title.updated","turn.started","turn.completed","turn.cancelled","turn.failed","turn.anonymization.started","turn.anonymization.finished","turn.dictionary.delta","turn.steered","agent.started","agent.plan","agent.text.delta","agent.text.done","agent.reasoning.delta","agent.reasoning.done","agent.delegated","agent.tool.start","agent.tool.delta","agent.tool.complete","agent.tool.request","agent.tool.result","agent.escalate","agent.escalation.result","agent.artifact","agent.artifact.mutation","agent.context.compacting","agent.context.compacted","agent.done","agent.failed","approval.request","approval.response","approval.expire","task.started","task.event","task.completed","task.failed","task.cancelled","chat.delivery.queued","chat.delivery.delivered","chat.cron.wakeup","billing.limit_reached","billing.credit_exhausted"] as const;

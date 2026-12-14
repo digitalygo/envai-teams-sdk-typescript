@@ -1,10 +1,11 @@
 import { GeneratedClient, type ChatMessageRequest, type ImageGenerationRequest, type TeamDelegationRequest, type TeamDelegationReceipt, type DetachedTaskSnapshot, type ListCompletionsParams, type CompletionCollection, type Completion, type UsageReportCollection, type UsageReportDay, type ProjectLogCollection, type ProjectLogEntry, type ProjectActivityAnalytics, type ProjectActivityAnalyticsResource, type ProjectEventTypeFilters, type ProjectEventTypeFiltersResource } from './generated.js';
 import { HttpTransport, delay, positive, type ClientOptions, type RequestOptions } from './http.js';
+import { assertWaiterLive, waiterTaskReadToken, type WaiterTaskReadCapability } from './waiter-read.js';
 import { projectLogParams, projectUsageParams, type ProjectAnalyticsFilters, type ProjectEventFilters, type ProjectReportIterationOptions, type ProjectTypeCatalogFilters, type ProjectUsageFilters } from './project-resources.js';
 import { operations } from './operations.js';
 import { EventStream, type StreamOptions } from './stream.js';
 import { isEvent, isTerminal } from './events.js';
-import { CompatibilityError, hasCapabilityFeature } from './contract.js';
+import { CompatibilityError, hasCapabilityFeature, validateContractValue } from './contract.js';
 import { WikiWebhookVerifier } from './wiki-webhooks.js';
 import { ProtocolError } from './errors.js';
 import type { ATPEvent, KnownEvent } from './event-types.js';
@@ -36,6 +37,14 @@ export interface BackgroundOptions extends StreamOptions {
   timeoutMs?: number;
 }
 export interface DelegatedJobResult { receipt: TeamDelegationReceipt; task: DetachedTaskSnapshot; }
+/**
+ * What a caller knows about a delegated job when it resumes a wait. The receipt is
+ * required and is the authority for the delegated target chat; the original request is
+ * optional and, when present, makes the snapshot origin turn an enforced expectation.
+ * Without the original request the origin turn is not a known expectation and is never invented.
+ */
+export interface DelegatedJobIdentity { receipt: TeamDelegationReceipt; request?: TeamDelegationRequest | null }
+const productionTaskStatuses = ['completed', 'failed', 'cancelled'] as const;
 export interface TurnResult {
   chatId: string; turnId: string; text: string; lastSeq: number;
   terminal: KnownEvent<'turn.completed' | 'turn.failed' | 'turn.cancelled'>;
@@ -205,26 +214,113 @@ export class EnvaiClient extends GeneratedClient {
   async waitForDelegatedJob(chatId: string, receipt: TeamDelegationReceipt, options: BackgroundOptions = {}): Promise<DetachedTaskSnapshot> {
     return this.withTargetStream(receipt.target_chat_id, options, async (signal, replay) => { await replay(); return this.pollDelegatedJob(chatId, receipt, { ...options, signal }); });
   }
+  /**
+   * Observe an independent job until it reaches a production terminal status. It negotiates
+   * independent_jobs only and never requires detached_background, reads the task on the execution
+   * chat and requires the snapshot to confirm the requested task, the execution chat as target and
+   * an explicitly present empty origin turn. A deadline or a caller cancellation leaves the outcome
+   * unknown and never sends a remote cancellation.
+   */
   async waitForIndependentJob(chatId: string, taskId: string, options: BackgroundOptions = {}): Promise<DetachedTaskSnapshot> {
     if (!this.transport.nativeTasks) throw new CompatibilityError('Independent jobs require nativeTasks: true');
-    const controller = new AbortController();
-    const signal = options.signal ? AbortSignal.any([controller.signal,options.signal]) : controller.signal;
-    const timer = setTimeout(()=>controller.abort(new DOMException('Job outcome remains unknown', 'TimeoutError')), positive(options.timeoutMs ?? 120_000, 'timeoutMs'));
-    try {
-      const capabilities = await this.transport.negotiate({...options,signal});
-      if (!hasCapabilityFeature(capabilities.features,'independent_jobs')) throw new CompatibilityError('Server does not advertise independent_jobs');
+    return this.waitForJob(options, 120_000, async (read, assertLive) => {
+      const capabilities = await this.transport.negotiate(read);
+      assertLive();
+      if (!hasCapabilityFeature(capabilities.features, 'independent_jobs')) throw new CompatibilityError('Server does not advertise independent_jobs');
       for (;;) {
-        const task = await this.getDetachedTask({chat_id:chatId,task_id:taskId},{...options,signal});
-        if (task.origin_turn_id!=='' || task.target_chat_id!==chatId) throw new ProtocolError('Independent job snapshot changed execution identity');
-        if (task.status!=='running') return task;
-        await delay(positive(options.pollIntervalMs ?? 1000,'pollIntervalMs'),signal);
+        const task = await this.readJobSnapshot(chatId, taskId, 'independent_jobs', read);
+        assertLive();
+        const taskPresent = Object.hasOwn(task, 'task_id'), targetPresent = Object.hasOwn(task, 'target_chat_id'), originPresent = Object.hasOwn(task, 'origin_turn_id');
+        if (!taskPresent || task.task_id !== taskId || !targetPresent || task.target_chat_id !== chatId || originPresent && task.origin_turn_id !== '') throw new ProtocolError('Independent job snapshot changed execution identity');
+        if (!originPresent) throw new ProtocolError('origin_turn_id must be present and empty');
+        const snapshot = this.jobSnapshot(task);
+        if (snapshot !== undefined) return snapshot;
+        await delay(positive(options.pollIntervalMs ?? 1_000, 'pollIntervalMs'), read.signal);
+        assertLive();
       }
-    } finally { clearTimeout(timer); }
+    });
+  }
+  /**
+   * Wait for a delegated job that was already admitted. It negotiates delegated_job_lifecycle only,
+   * keeps the target-stream path untouched and applies the identity rules of the delegated
+   * lifecycle: the snapshot task must match, an omitted snapshot target is accepted because the
+   * receipt already fixes it, a conflicting snapshot target is an identity failure, and the origin
+   * turn must be nonempty and match the original request when known. A deadline or a caller cancellation
+   * leaves the outcome unknown and never sends a remote cancellation.
+   */
+  async resumeDelegatedJob(chatId: string, taskId: string, identity: DelegatedJobIdentity, options: BackgroundOptions = {}): Promise<DetachedTaskSnapshot> {
+    const receipt = identity?.receipt;
+    if (!chatId || !taskId) throw new TypeError('Delegated job resume requires a chat and a task id');
+    if (!receipt?.task_id || !receipt.target_chat_id) throw new TypeError('Delegated job resume requires the receipt task and target chat');
+    if (receipt.task_id !== taskId) throw new TypeError('Delegated job receipt does not match the requested task');
+    if (!this.transport.nativeTasks) throw new CompatibilityError('Create the client with nativeTasks: true to opt in to native-tasks-v1');
+    const request = identity.request ?? undefined;
+    return this.waitForJob(options, 300_000, async (read, assertLive) => {
+      const capabilities = await this.transport.negotiate(read);
+      assertLive();
+      if (!hasCapabilityFeature(capabilities.features, 'delegated_job_lifecycle')) throw new CompatibilityError('Server does not advertise delegated_job_lifecycle');
+      for (;;) {
+        const task = await this.readJobSnapshot(chatId, taskId, 'delegated_job_lifecycle', read);
+        assertLive();
+        if (!Object.hasOwn(task, 'task_id') || task.task_id !== taskId) throw new ProtocolError('Task snapshot changed delegated job identity');
+        if (Object.hasOwn(task, 'target_chat_id') && task.target_chat_id !== receipt.target_chat_id) throw new ProtocolError('Task snapshot changed delegated job identity');
+        // A delegated job always descends from an origin turn: a missing or empty origin is never an accepted snapshot.
+        if (!Object.hasOwn(task, 'origin_turn_id') || task.origin_turn_id === '') throw new ProtocolError('Task snapshot changed delegated job identity');
+        if (request !== undefined && task.origin_turn_id !== request.origin_turn_id) throw new ProtocolError('Task snapshot changed delegated job identity');
+        const snapshot = this.jobSnapshot(task);
+        if (snapshot !== undefined) return snapshot;
+        await delay(positive(options.pollIntervalMs ?? 1_000, 'pollIntervalMs'), read.signal);
+        assertLive();
+      }
+    });
+  }
+  /**
+   * One bounded wait shared by the job waiters: the deadline and the caller signal never cancel
+   * remotely. A terminal snapshot that only arrives after the deadline is not an outcome, because
+   * the deadline already owns the wait; the read stays correlated to the polled task and no
+   * mutation is sent on either path.
+   */
+  private async waitForJob(options: BackgroundOptions, defaultTimeoutMs: number, poll: (read: RequestOptions, assertLive: () => void) => Promise<DetachedTaskSnapshot>): Promise<DetachedTaskSnapshot> {
+    const timeoutMs = positive(options.timeoutMs ?? defaultTimeoutMs, 'timeoutMs');
+    const controller = new AbortController();
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+    const deadline = Date.now() + timeoutMs;
+    const expired = () => new DOMException('Job outcome remains unknown', 'TimeoutError');
+    const timer = setTimeout(() => controller.abort(expired()), timeoutMs);
+    // A transport can finish despite cancellation, or before a due timer runs.
+    const assertLive = () => {
+      signal.throwIfAborted();
+      if (Date.now() >= deadline) throw expired();
+    };
+    try {
+      const read = { ...options, signal, [assertWaiterLive]: assertLive };
+      assertLive();
+      return await poll(read, assertLive);
+    } finally {
+      clearTimeout(timer);
+      // A late failure cannot replace a local stop any more than a late success can.
+      assertLive();
+    }
+  }
+  /** Raw detached-task read under the capability the waiter already negotiated for exactly this read. */
+  private async readJobSnapshot(chatId: string, taskId: string, capability: WaiterTaskReadCapability, options: RequestOptions): Promise<Record<string, unknown>> {
+    // The waiter path is token-guarded and carries only its own capability; a caller option can
+    // never select it, so the public getDetachedTask keeps its gate and its contract schema.
+    const raw = await this.transport.readWaiterTask(operations.getDetachedTask, { chat_id: chatId, task_id: taskId }, capability, options, waiterTaskReadToken);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ProtocolError('Invalid native response');
+    return raw as Record<string, unknown>;
+  }
+  /** Returns the validated terminal snapshot, or undefined while the job is still running. */
+  private jobSnapshot(task: Record<string, unknown>): DetachedTaskSnapshot | undefined {
+    if (task.status === 'running') { validateContractValue('DetachedTaskSnapshot', task, this.transport.contractVersion); return undefined; }
+    if (!(productionTaskStatuses as readonly unknown[]).includes(task.status)) throw new ProtocolError('unknown task status');
+    return validateContractValue<DetachedTaskSnapshot>('DetachedTaskSnapshot', task, this.transport.contractVersion);
   }
   private async pollDelegatedJob(chatId: string, receipt: TeamDelegationReceipt, options: BackgroundOptions, originTurnId?: string): Promise<DetachedTaskSnapshot> {
     for (;;) {
       const task = await this.getDetachedTask({ chat_id: chatId, task_id: receipt.task_id }, options);
-      if (task.task_id !== receipt.task_id || task.target_chat_id !== receipt.target_chat_id || originTurnId !== undefined && task.origin_turn_id !== originTurnId) throw new ProtocolError('Task snapshot changed delegated job identity');
+      // An omitted snapshot target cannot contradict the receipt, which already fixes the delegated target chat.
+      if (task.task_id !== receipt.task_id || task.target_chat_id !== undefined && task.target_chat_id !== receipt.target_chat_id || task.origin_turn_id === '' || originTurnId !== undefined && task.origin_turn_id !== originTurnId) throw new ProtocolError('Task snapshot changed delegated job identity');
       if (task.status !== 'running') return task;
       await delay(positive(options.pollIntervalMs ?? 1_000, 'pollIntervalMs'), options.signal);
     }

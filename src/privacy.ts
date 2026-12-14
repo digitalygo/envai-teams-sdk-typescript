@@ -1,5 +1,5 @@
 import { CompatibilityError, validateHttpRequest } from './contract.js';
-import { ProtocolError } from './errors.js';
+import { LocalUnsupportedError, ProtocolError } from './errors.js';
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -21,21 +21,27 @@ export function prepareMessagePrivacy(wire: string | undefined, requested: unkno
   const enabled = submitted.anonymize === true;
   if (Object.hasOwn(submitted, 'dictionary')) {
     const values = Object.values(object(submitted.dictionary)!);
-    if (values.length > 0 && !enabled) throw new ProtocolError('A nonempty dictionary requires anonymize: true');
+    // A dictionary value is never transmitted unless the caller affirmed anonymize. The refusal is
+    // local and sends nothing at all, not even a capability preflight.
+    if (values.length > 0 && !enabled) throw new LocalUnsupportedError('A dictionary requires anonymize=true');
     let runes = 0;
     for (const value of values) {
       for (const _ of value as string) if (++runes > 1_048_576) throw new ProtocolError('Message dictionary exceeds the aggregate size limit');
     }
   }
-  if (enabled && Array.isArray(submitted.attachment_ids) && submitted.attachment_ids.length) {
-    throw new ProtocolError('Anonymized turns do not support native original attachments');
-  }
+  // A protected turn that carries attachment ids is admitted only when the server advertises a
+  // protected attachment resolver; the transport decides that after negotiation and never
+  // downgrades the turn to an unprotected one.
   return enabled;
 }
 
-export function assertPrivacyAcceptance(status: number, value: unknown): void {
-  if (status !== 202 || object(value)?.anonymize !== true) {
+export function assertPrivacyAcceptance(status: number, value: unknown, attachmentIds: readonly string[] = []): void {
+  const accepted = object(value);
+  if (status !== 202 || accepted?.anonymize !== true) {
     throw new CompatibilityError('Message acceptance did not confirm protection; mutation outcome may be unknown');
+  }
+  if (attachmentIds.length && JSON.stringify(accepted.attachment_ids) !== JSON.stringify(attachmentIds)) {
+    throw new ProtocolError('Message acceptance omitted or changed attachment IDs');
   }
 }
 
