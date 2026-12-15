@@ -43,6 +43,18 @@ job output; `task.result_turn_id` identifies its final coordinator turn.
 without resubmitting it and uses the same target stream and origin task polling.
 Do not supply an origin-chat cursor as the target stream's `after` cursor.
 
+`resumeDelegatedJob(chatId, taskId, { receipt, request }, options)` is the polling-only delegated wait.
+It negotiates `delegated_job_lifecycle` alone, never requires `detached_background` and never opens a
+stream, so it is the entry point for a caller that only holds a receipt. The receipt is the authority for
+the delegated target chat. A snapshot may omit `target_chat_id` but cannot contradict the receipt.
+It must include a nonempty `origin_turn_id`, even when you only have the receipt. If you also supply the
+original request, the origin must match it. The waiter polls while the status is `running`, returns
+`completed`, `failed` or `cancelled`, and rejects other statuses with `ProtocolError`.
+
+Both `resumeDelegatedJob` and `waitForIndependentJob` use one timeout for capability negotiation,
+polling and the intervals between reads. Expiry or caller cancellation leaves the outcome unknown.
+Neither waiter sends `cancelDetachedTask` or accepts a terminal response after a local stop.
+
 `taskEvents(chatId, {toolRunner, signal})` is a separate chat-wide subscription
 that stays open across foreground terminal events. `sendAndStream` and
 `sendAndWait` still end at their foreground turn terminal. Consume `taskEvents`

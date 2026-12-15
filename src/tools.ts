@@ -155,9 +155,17 @@ export class ClientToolRunner {
   private observe(event: Observation): void { try { this.#options.onObservation?.(event); } catch {} }
   /** Admit verified requests without awaiting handler completion, so result/terminal events remain observable. */
   async accept(input: ATPEvent): Promise<void> {
+    return this.#accept(input);
+  }
+  /** Use for a foreground request from a protected turn. Missing proof never falls back to legacy verification. */
+  async acceptScoped(input: ATPEvent, chatId: string, turnId: string): Promise<void> {
+    return this.#accept(input, { chatId, turnId });
+  }
+  async #accept(input: ATPEvent, scope?: { chatId: string; turnId: string }): Promise<void> {
     let event = parseEvent(input); // Fail closed even when callers bypass the SSE parser.
     const signal = this.#options.signal ? AbortSignal.any([this.#abort.signal, this.#options.signal]) : this.#abort.signal;
     signal.throwIfAborted();
+    if (scope && !isEvent(event, 'agent.tool.request')) throw new ToolExecutionError('Scoped admission requires a foreground tool request', 'invalid_tool_scope');
     let taskId: string | undefined;
     if (isEvent(event, 'task.completed') || isEvent(event, 'task.failed') || isEvent(event, 'task.cancelled')) {
       const taskKey = JSON.stringify([this.#options.scope, event.chat_id, 'task', event.data.task_id]);
@@ -203,7 +211,8 @@ export class ClientToolRunner {
     }
     if (!isEvent(event, 'agent.tool.request')) return;
     const admitted = Date.now();
-    await this.#options.verifier.verify(event.data, signal);
+    if (scope) await this.#options.verifier.verifyScoped(event, scope.chatId, scope.turnId, signal);
+    else await this.#options.verifier.verify(event.data, signal);
     const key = this.key(event.chat_id, event.data.call_id);
     const fingerprint = createHash('sha256').update(event.data.call_id + '\n' + event.data.tool_name + '\n' + canonicalize(event.data.args)).digest('hex');
     if (this.#resolvingCalls.has(key) || await this.ended(event, taskId)) return;

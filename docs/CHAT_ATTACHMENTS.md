@@ -22,6 +22,30 @@ if (ready.lifecycle !== 'ready' || !['completed', 'not_required'].includes(ready
 const result = await client.sendAndWait(chatId, { message: 'Summarize the invoice.', attachment_ids: [ready.attachment_id] }, { idempotencyKey: 'message-invoice-1', signal });
 ```
 
+The multipart upload body accepts one optional `mode` part with the pinned contract values `native` and
+`protected_text`; omitting it is the native default and an explicit `native` is byte-equivalent in outcome.
+Any other value is refused before the request. `protected_text` is deprecated and digital-PDF only: a
+protected answer adds the optional response field `mode: "protected_text"` and reports `conversion.status`
+`completed`, which is bounded local PDF validation and never OCR or analysis. A native answer omits `mode`
+and stays `not_required`. A disabled protected-text capability answers `426 chat_attachments_unavailable`
+and a non-PDF protected upload answers `422 protected_text_requires_pdf`; both are surfaced as API errors and
+the upload is never replayed with another mode. Protected OCR and direct-text attachments are turn-level
+requirements, not upload modes: a protected attachment is only usable on an `anonymize: true` turn.
+
+An explicit `mode: "protected_text"` upload is sent only when the advertisement also carries
+`chat_attachment_protected_text`; without it the SDK refuses after negotiation and no multipart POST is sent.
+The capability alone is not enough, because an older control plane ignores the `mode` field: the upload is
+confirmed only when the answer echoes exactly `mode: "protected_text"` on the uploaded resource. A missing,
+different or malformed echo is an unconfirmed mutation that is never retried and never downgraded to a native
+upload. Omitting `mode` and an explicit `native` keep the native behavior and are unchanged.
+
+An `anonymize: true` turn that carries attachment IDs is admitted only when the advertisement carries
+`chat_attachments` and `pii_anonymization` plus a protected attachment resolver for turns
+(`chat_attachment_protected_text`, `chat_attachment_ocr_pii` or `chat_attachment_direct_text_pii`). Without
+one the SDK refuses the turn after negotiation and never sends it unprotected. The acceptance must be HTTP
+202, must confirm `anonymize: true` and must echo the same attachment IDs; anything else is an uncertain
+mutation that is never retried or downgraded.
+
 Low-level methods are grouped under `client.attachments`: `upload`, `list`, `get`, `retry`, `delete`, `download`. `sendChatMessage` takes `idempotencyKey`; stream helpers take it in `TurnOptions`. Keep keys stable across deliberate network recovery. `waitForAttachment` accepts bounded polling and an `AbortSignal`, returns `not_required` only once the lifecycle is `ready`, and returns terminal failure for explicit handling.
 
 See the matching backend [attachment guide](https://github.com/digitalygo/envai-teams/blob/7192fc05ebec817bddc705186c8f195cc0dc5ec5/docs/guides/chat-attachments.md) for limits, operator settings, and retention. Publishing this SDK does not deploy the backend.

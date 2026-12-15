@@ -1,4 +1,4 @@
-import { EnvaiClient, type ChatCreateRequest, type AgentCreateRequest, type ToolOutputRequest, type ATPEvent, isEvent } from '../src/index.js';
+import { EnvaiClient, type ChatCreateRequest, type AgentCreateRequest, type ToolOutputRequest, type ATPEvent, type AtpAgentArtifactMutation, taskEventInner, isEvent } from '../src/index.js';
 const client = new EnvaiClient({ baseUrl: 'https://example.test' });
 void client.chats.create({ workspace_id: 'wsp_example', body: { team_id: 'team_example' } });
 // @ts-expect-error team_id is mandatory, not a runtime fallback.
@@ -13,6 +13,15 @@ function consume(event: ATPEvent) {
   return event.type;
 }
 function currentEventData(event: ATPEvent) {
+  const inner = taskEventInner(event);
+  if (inner?.typed && inner.type === 'agent.artifact.mutation') {
+    const mutation: AtpAgentArtifactMutation = inner.payload;
+    return mutation.operation;
+  }
+  if (inner && !inner.typed) {
+    // @ts-expect-error Unknown inner events have no validated artifact fields.
+    return inner.payload.artifact_id;
+  }
   if (isEvent(event, 'chat.title.updated')) return event.data.title;
   if (isEvent(event, 'chat.cron.wakeup')) return event.data.prompt;
   if (isEvent(event, 'billing.limit_reached')) return event.data.scope;

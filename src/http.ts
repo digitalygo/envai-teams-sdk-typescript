@@ -1,11 +1,29 @@
 import { validateChoiceRequest, validateNativeCorrelation } from './native-contract.js';
 import type { ChoiceClassificationRequest } from './generated.js';
 import { CompatibilityError, hasCapabilityFeature, validateBackgroundRequest, validateResponse, validateHttpRequest, validateHttpResponse, type ContractVersion } from './contract.js';
-import { apiError, EnvaiError, ProtocolError, TransportError } from './errors.js';
+import { apiError, EnvaiError, privateError, ProtocolError, TransportError } from './errors.js';
+import { assertDictionaryScope, assertPrivacyAcceptance, prepareMessagePrivacy } from './privacy.js';
 import { isProjectResourceOperation, prepareProjectLogResponse, validateProjectResourceRequest } from './project-resources.js';
+import { assertWaiterLive, waiterTaskReadToken, type WaiterTaskReadCapability } from './waiter-read.js';
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 export interface RequestOptions { signal?: AbortSignal; headers?: HeadersInit; }
 const repeatedQueryParameters = new Set(['types[]', 'workspace_ids[]', 'api_key_ids[]']);
+/**
+ * The attachment ids of the exact serialized body, as an immutable snapshot. The value comes from
+ * the parsed wire bytes and never from the caller's own array, so a caller that mutates its array
+ * while a request is in flight cannot change what was sent, what was admitted or what an
+ * acceptance has to echo.
+ */
+function submittedAttachmentIds(wire: string | undefined): readonly string[] {
+  const submitted = wire === undefined ? undefined : (JSON.parse(wire) as { attachment_ids?: unknown } | null)?.attachment_ids;
+  return (Array.isArray(submitted) ? Object.freeze([...submitted]) : submitted ?? Object.freeze([])) as readonly string[];
+}
+/** The exact protected mode echo of the uploaded resource, with the envelope the operation declares. */
+function confirmedProtectedUpload(operation: Operation, data: unknown): boolean {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+  const resource = operation.unwrap ? (data as { data?: unknown }).data : data;
+  return resource !== null && typeof resource === 'object' && !Array.isArray(resource) && (resource as { mode?: unknown }).mode === 'protected_text';
+}
 export type SourceProcessing = 'convert' | 'original';
 export function sourceProcessing(value: unknown): SourceProcessing {
   if (value === undefined || value === 'convert') return 'convert';
@@ -86,23 +104,92 @@ export class HttpTransport {
     return this.request<{ features?: string[] }>({ id: 'negotiateContract', method: 'GET', path: '/atp/v3/capabilities', public: false, origin: false, parameters: [], bodyRequired: false, mode: 'json', unwrap: false }, {}, options);
   }
   observe(event: Observation): void { try { this.#observe?.(Object.freeze({ ...event })); } catch { /* Telemetry cannot change protocol behavior. */ } }
+  /**
+   * Public request. The waiter-only raw read is a separate token-guarded path, so a public options
+   * object that names the waiter capability is refused before any wire instead of being honored.
+   */
   async request<T>(operation: Operation, params: object, options: RequestOptions = {}): Promise<T> {
+    if (options && 'taskReadCapability' in options) throw new TypeError('Reserved request option taskReadCapability');
+    return this.#send<T>(operation, params, options);
+  }
+  /**
+   * Raw detached-task read for a job waiter that already negotiated exactly one capability for
+   * this read. The internal token, the detached-task GET and a known waiter capability are all
+   * required and anything else is refused before any wire. The transport neither negotiates again
+   * nor applies the generic detached-task gate, and returns the unvalidated snapshot so the waiter
+   * can report the precise identity or status violation before the contract schema is applied.
+   */
+  async readWaiterTask(operation: Operation, params: object, capability: WaiterTaskReadCapability, options: RequestOptions, token: symbol): Promise<unknown> {
+    if (token !== waiterTaskReadToken || operation.id !== 'getDetachedTask' || operation.method !== 'GET'
+      || (capability !== 'independent_jobs' && capability !== 'delegated_job_lifecycle')) {
+      throw new TypeError('Waiter task read requires the internal waiter token, the detached task GET and a known waiter capability');
+    }
+    return this.#send<unknown>(operation, params, options, capability);
+  }
+  async #send<T>(operation: Operation, params: object, options: RequestOptions & { [assertWaiterLive]?: () => void }, waiterCapability?: WaiterTaskReadCapability): Promise<T> {
     if (['createApiKey', 'listApiKeys', 'deleteApiKey'].includes(operation.id)) throw new CompatibilityError('API key management is unsupported by the project-key SDK; use an authenticated human console session with CSRF protection');
     const values = params as Record<string, unknown>;
+    const taskReadCapability = operation.id === 'getDetachedTask' ? waiterCapability : undefined;
     const projectResource = isProjectResourceOperation(operation.id);
+    const recovery = operation.id === 'recoverChatDictionary';
+    const message = operation.id === 'sendChatMessage';
+    if (recovery && this.contractVersion !== 3) throw new CompatibilityError('Dictionary recovery requires contract 3');
+    const wireMessage = message ? JSON.stringify(values.body) : undefined;
+    const protectedMessage = message && prepareMessagePrivacy(wireMessage, values.body, values);
+    // Every attachment decision below reads this snapshot of the exact serialized body: the
+    // idempotency requirement, the capability gates and the acceptance correlation.
+    const attachmentIds = message ? submittedAttachmentIds(wireMessage) : Object.freeze([] as string[]);
+    const privateOperation = protectedMessage || recovery;
     if (projectResource && this.contractVersion === 2) throw new CompatibilityError('Contract 2 is historical read-only; project resources require contract 3');
     if (projectResource) validateProjectResourceRequest(operation.id, values, operation.parameters);
-    if (this.strictValidation || projectResource) validateHttpRequest(operation.id, values, this.contractVersion);
-    validateBackgroundRequest(operation.id, values.body);
-    if (operation.id === "classifyChoice") validateChoiceRequest(values.body as ChoiceClassificationRequest);
-    const sourceMode = operation.id === 'uploadWikiSource' ? sourceProcessing((values.body as { processing?: unknown } | undefined)?.processing) : undefined;
+    const recoveryScope = recovery ? { chat_id: values.chat_id, turn_id: values.turn_id } : undefined;
+    let protectedUpload = false;
+    /**
+     * The exact parts of the attachment upload, captured from the caller's body. Each field is
+     * read exactly once, here, before strict validation, before the multipart body exists and
+     * before any await. Strict validation, the capability gate and the multipart body below all
+     * decide on this plain snapshot, and the caller's object is never enumerated or read again. A
+     * field the transport cannot see by enumeration (an inherited or non-enumerable getter) and a
+     * field that answers differently on a second read therefore cannot pass validation or the
+     * capability gate with one value and put another on the wire.
+     */
+    let attachmentUpload: { readonly file: Blob; readonly mode?: string } | undefined;
+    if (operation.id === 'uploadChatAttachment') {
+      const upload = values.body as { file?: unknown; mode?: unknown } | undefined;
+      const file = upload?.file;
+      const mode = upload?.mode;
+      if (!(file instanceof Blob) || file.size > 1_000_000_000) throw new TypeError('Source file must be a Blob of at most 1,000,000,000 bytes');
+      // The pinned ChatAttachmentUploadRequest admits exactly one file part and one optional mode
+      // part. Omitting the mode is the native default; anything outside the contract enum, and any
+      // other own part, is refused here and never reaches the wire.
+      if (mode !== undefined && (typeof mode !== 'string' || !['native', 'protected_text'].includes(mode))) throw new TypeError('Attachment mode must be native or protected_text');
+      if (Object.keys(upload as object).some(key => key !== 'file' && key !== 'mode')) throw new TypeError('Attachment upload admits only the file and mode parts');
+      attachmentUpload = mode === undefined ? { file } : { file, mode };
+      // The capability gate and the echo check decide on exactly the captured mode that is sent.
+      protectedUpload = mode === 'protected_text';
+    }
+    /**
+     * The body every later decision and the wire read: the captured plain attachment parts, or the
+     * caller's body for every other operation. Strict validation receives these same parts through
+     * a params view whose body is the captured snapshot, so no later step re-reads the caller's
+     * body accessors.
+     */
+    const requestBody: unknown = attachmentUpload ?? values.body;
+    const validationParams: Record<string, unknown> = attachmentUpload
+      ? Object.defineProperty(Object.create(values), 'body', { value: requestBody, enumerable: true, writable: true, configurable: true })
+      : values;
+    if (recoveryScope) validateHttpRequest(operation.id, recoveryScope, this.contractVersion);
+    if (!protectedMessage && (this.strictValidation || projectResource)) validateHttpRequest(operation.id, validationParams, this.contractVersion);
+    validateBackgroundRequest(operation.id, requestBody);
+    if (operation.id === "classifyChoice") validateChoiceRequest(requestBody as ChoiceClassificationRequest);
+    const sourceMode = operation.id === 'uploadWikiSource' ? sourceProcessing((requestBody as { processing?: unknown } | undefined)?.processing) : undefined;
     let path = operation.path;
     if (operation.id.endsWith('Legacy') && this.contractVersion !== 2) throw new CompatibilityError('Legacy operations require contractVersion: 2');
     const atp = path.startsWith('/chats/') || path.startsWith('/atp/v3/') || path === '/capabilities';
     const wiki = !operation.public && /\/(wiki|files\/sources)(\/|$)/.test(path);
     const attachment = /\/chats\/[^/]+\/attachments(\/|$)/.test(path);
-    const backgroundFeature = ({ deliverWorkflowResult: 'native_deliveries', delegateToTeam: 'cross_team_delegation', getDetachedTask: 'detached_background', cancelDetachedTask: 'detached_background', classifyPhase: 'phase_classification', classifyChoice: 'finite_choice_classification', startIndependentJob: 'independent_jobs' } as Record<string, string>)[operation.id];
-    if (!this.nativeTasks && (backgroundFeature || (values.body as { strict_model?: unknown } | undefined)?.strict_model === true)) throw new CompatibilityError('Create the client with nativeTasks: true to opt in to native-tasks-v1');
+    const backgroundFeature = taskReadCapability ? undefined : ({ deliverWorkflowResult: 'native_deliveries', delegateToTeam: 'cross_team_delegation', getDetachedTask: 'detached_background', cancelDetachedTask: 'detached_background', classifyPhase: 'phase_classification', classifyChoice: 'finite_choice_classification', startIndependentJob: 'independent_jobs' } as Record<string, string>)[operation.id];
+    if (!this.nativeTasks && (backgroundFeature || (requestBody as { strict_model?: unknown } | undefined)?.strict_model === true)) throw new CompatibilityError('Create the client with nativeTasks: true to opt in to native-tasks-v1');
     const negotiated = atp || wiki || attachment || /\/completions(\/|$)/.test(path);
     if (this.contractVersion === 2 && (wiki || attachment || operation.method !== 'GET')) throw new CompatibilityError('Contract 2 is historical read-only; wiki requires contract 3');
     if (atp) path = this.contractVersion === 3 ? '/atp/v3' + path.replace(/^\/atp\/v3/, '') : path.replace(/^\/atp\/v3/, '');
@@ -139,7 +226,7 @@ export class HttpTransport {
       if (values.type !== undefined && values.type !== 'raw' && values.type !== 'artifact') throw new TypeError('Invalid category entry type');
       if (values.catalog_revision !== undefined && (!Number.isSafeInteger(values.catalog_revision) || Number(values.catalog_revision) < 0)) throw new TypeError('Invalid catalog_revision');
     }
-    if (['uploadWikiSource', 'uploadChatAttachment'].includes(operation.id)) {
+    if (operation.id === 'uploadWikiSource') {
       const file = (values.body as { file?: unknown } | undefined)?.file;
       if (!(file instanceof Blob) || file.size > 1_000_000_000) throw new TypeError('Source file must be a Blob of at most 1,000,000,000 bytes');
     }
@@ -147,7 +234,7 @@ export class HttpTransport {
       const files = (values.body as { files?: unknown } | undefined)?.files;
       if (!Array.isArray(files) || files.length < 1 || files.length > 4 || files.some(file => !(file instanceof Blob) || file.size > 10_240 * 1024)) throw new TypeError('Diagnostic images require 1..4 Blob files, each at most 10240 KiB');
     }
-    if (operation.bodyRequired && values.body === undefined) throw new TypeError('Missing request body');
+    if (operation.bodyRequired && requestBody === undefined) throw new TypeError('Missing request body');
     let url = operation.id === 'getJwks' ? this.jwksUrl : operation.origin ? new URL(path, new URL(this.baseUrl).origin).href : this.baseUrl + path;
     if (query.size) url += (url.includes('?') ? '&' : '?') + query.toString();
     if (negotiated) {
@@ -158,27 +245,31 @@ export class HttpTransport {
     headers.set('user-agent', `envai-typescript/0.1.0-alpha.1 (node/${process.versions.node})`);
     if (!operation.public && this.#key) headers.set('authorization', `Bearer ${this.#key}`);
     let body: BodyInit | undefined;
-    if (values.body !== undefined) {
+    if (attachmentUpload || requestBody !== undefined) {
       if (operation.bodyMime === 'multipart/form-data') {
         const data = new FormData();
-        for (const [key, value] of Object.entries(values.body as object)) {
+        if (attachmentUpload) {
+          // Exactly the two validated parts, from the captured values, in the contract order.
+          data.append('file', attachmentUpload.file);
+          if (attachmentUpload.mode !== undefined) data.append('mode', attachmentUpload.mode);
+        } else for (const [key, value] of Object.entries(requestBody as object)) {
           if (operation.id === 'uploadWikiSource' && key === 'processing' && sourceMode === 'convert') continue;
           if (value instanceof Blob) data.append(key, value);
           else if (Array.isArray(value) && value.length > 0 && value.every(item => item instanceof Blob)) for (const file of value) data.append(key + '[]', file);
           else if (value !== undefined && value !== null) data.append(key, typeof value === 'string' ? value : JSON.stringify(value));
         }
         headers.delete('content-type'); body = data;
-      } else { headers.set('content-type', 'application/json'); body = JSON.stringify(values.body); }
+      } else { headers.set('content-type', 'application/json'); body = message ? wireMessage : JSON.stringify(requestBody); }
     }
-    const attachmentIds = operation.id === 'sendChatMessage' ? (values.body as { attachment_ids?: string[] } | undefined)?.attachment_ids ?? [] : [];
     if (attachmentIds.length && !headers.has('Idempotency-Key')) throw new TypeError('Attachment messages require Idempotency-Key');
     let independentJobs = false;
-    if (negotiated && (operation.method !== 'GET' || backgroundFeature)) {
+    if (negotiated && !taskReadCapability && (operation.method !== 'GET' || backgroundFeature || recovery)) {
       const capabilities = await this.negotiate(options);
       independentJobs = hasCapabilityFeature(capabilities.features, "independent_jobs");
       const required = [backgroundFeature];
+      if (privateOperation) required.push('pii_anonymization');
       if (this.nativeTasks && atp) required.push('detached_background');
-      const request = values.body as { strict_model?: boolean; notify_origin?: boolean; origin_turn_id?: string } | undefined;
+      const request = requestBody as { strict_model?: boolean; notify_origin?: boolean; origin_turn_id?: string } | undefined;
       if (operation.id === 'deliverWorkflowResult' && !request?.origin_turn_id) required.push('originless_deliveries');
       if (request?.strict_model === true) required.push('strict_model');
       if (operation.id === 'delegateToTeam' && request?.notify_origin === false) required.push('delegation_notify_origin');
@@ -186,11 +277,23 @@ export class HttpTransport {
       if (operation.id === 'uploadChatAttachment') {
         if (!hasCapabilityFeature(capabilities.features, 'chat_attachments')) throw new CompatibilityError('Server does not advertise chat_attachments');
         if (!hasCapabilityFeature(capabilities.features, 'chat_attachment_originals')) throw new CompatibilityError('Server does not advertise chat_attachment_originals');
+        // An explicit protected_text upload needs its own advertised capability. The SDK never
+        // sends one to a server that cannot protect it and never downgrades it to native.
+        if (protectedUpload && !hasCapabilityFeature(capabilities.features, 'chat_attachment_protected_text')) throw new CompatibilityError('Server does not advertise chat_attachment_protected_text');
       } else if ((attachment || attachmentIds.length > 0) && !hasCapabilityFeature(capabilities.features, 'chat_attachments')) throw new CompatibilityError('Server does not advertise chat_attachments');
+      if (protectedMessage && attachmentIds.length > 0) {
+        // A protected turn may carry attachments only when the server advertises a protected
+        // attachment resolver for turns. Without one the SDK refuses and never sends the turn
+        // unprotected; the resolvers are turn capabilities and never widen the upload modes.
+        const resolvers = ['chat_attachment_protected_text', 'chat_attachment_ocr_pii', 'chat_attachment_direct_text_pii'];
+        if (!resolvers.some(feature => hasCapabilityFeature(capabilities.features, feature))) throw new CompatibilityError('Server does not advertise a protected attachment resolver');
+      }
       if (operation.id === 'uploadWikiSource' && sourceMode === 'original' && !hasCapabilityFeature(capabilities.features, 'wiki_original_sources')) throw new CompatibilityError('Server does not advertise wiki_original_sources');
     }
+    const assertLive = options[assertWaiterLive];
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
+      assertLive?.();
       const controller = new AbortController();
       const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
       const timer = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), operation.mode === 'stream' ? this.#connectTimeout : this.#timeout);
@@ -198,11 +301,33 @@ export class HttpTransport {
       let response: Response | undefined;
       this.observe({ kind: 'request.start', operation: operation.id, method: operation.method, attempt });
       try {
-        response = await this.#fetch(url, { method: operation.method, headers, body, signal, redirect: 'manual' });
+        // A start observer can spend the remaining budget before the abort timer runs.
+        assertLive?.();
+        response = await this.#fetch(url, { method: operation.method, headers, body, signal, redirect: 'manual', ...(privateOperation || operation.id === 'negotiateContract' ? { cache: 'no-store' as const } : {}) });
         if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw new ProtocolError('Redirect refused; credentials and signed URLs must not be forwarded'); }
         if (!response.ok) {
-          let data: unknown; try { data = await response.json(); } catch { data = null; }
-          if (negotiated && (response.status === 426 || response.status === 404 && atp && !backgroundFeature || (data as { error?: { code?: string } } | null)?.error?.code === 'unsupported_contract_version')) throw new CompatibilityError('Selected Envai contract is not supported by this server');
+          if (privateOperation) {
+            // A private answer is classified from the HTTP status alone: a failed privacy read is
+            // not a safe channel for server text, so no returned field decides the classification
+            // and no type, code, message or details is retained.
+            await response.body?.cancel();
+            const unavailable = response.status === 426 || response.status === 404 && atp && !backgroundFeature && !recovery;
+            if (negotiated && unavailable) throw new CompatibilityError('Selected Envai contract is not supported by this server');
+            throw privateError(response.status);
+          }
+          let data: unknown;
+          try { data = await response.json(); } catch { data = null; }
+          const envelope = (data as { error?: { code?: unknown; type?: unknown } } | null)?.error;
+          const errorCode = typeof envelope?.code === 'string' ? envelope.code : '';
+          const errorType = typeof envelope?.type === 'string' ? envelope.type : '';
+          // Only an answer that names the contract itself, or an envelope-less rejection of the
+          // negotiated route, means the selected contract is unavailable. A server envelope that
+          // names its own condition (a disabled product capability, an unknown chat or task) is
+          // the server's answer and is surfaced as an API error.
+          const contractUnavailable = errorCode === 'unsupported_contract_version'
+            || response.status === 426 && (errorCode === 'contract_upgrade_required' || errorType === 'contract_upgrade_required' || errorCode === '' && errorType === '')
+            || response.status === 404 && atp && !backgroundFeature && !recovery && errorCode !== 'task_unknown' && errorCode === '' && errorType === '';
+          if (negotiated && contractUnavailable) throw new CompatibilityError('Selected Envai contract is not supported by this server');
           throw apiError(response.status, data, response.headers.get('x-request-id'));
         }
         if (negotiated && response.headers.get('X-Envai-Contract-Version') !== String(this.contractVersion)) { await response.body?.cancel(); throw new CompatibilityError('Missing or mismatched contract acknowledgment; mutation outcome may be unknown'); }
@@ -211,6 +336,27 @@ export class HttpTransport {
         if (operation.mode === 'empty') return undefined as T;
         let data: unknown;
         try { data = await response.json(); } catch { throw new ProtocolError('Invalid JSON response'); }
+        // The capability alone is not enough: an old control plane ignores the mode field, so an
+        // explicit protected_text upload is confirmed only when the answer echoes that exact mode.
+        // Anything else is an unconfirmed mutation that is never retried and never downgraded.
+        if (protectedUpload && !confirmedProtectedUpload(operation, data)) throw new ProtocolError('Protected upload did not confirm mode protected_text; mutation outcome may be unknown');
+        // A job waiter applies its own identity and status rules to the raw snapshot first.
+        if (taskReadCapability) return data as T;
+        if (privateOperation) {
+          if (protectedMessage) assertPrivacyAcceptance(response.status, data, attachmentIds);
+          try {
+            validateHttpResponse(operation.id, response.status, data, this.contractVersion);
+          } catch {
+            throw new ProtocolError('Invalid protected response; raw payload omitted');
+          }
+          if (recoveryScope) {
+            if (response.headers.get('Cache-Control')?.trim().toLowerCase() !== 'no-store') {
+              throw new ProtocolError('Dictionary response did not confirm no-store');
+            }
+            assertDictionaryScope(data, recoveryScope);
+          }
+          return data as T;
+        }
         data = prepareProjectLogResponse(operation.id, data, values);
         if(this.strictValidation) validateHttpResponse(operation.id,response.status,data,this.contractVersion);
         if (operation.unwrap) {
@@ -223,12 +369,14 @@ export class HttpTransport {
         return validated as T;
       } catch (error) {
         options.signal?.throwIfAborted();
+        assertLive?.();
         if (controller.signal.aborted) throw controller.signal.reason;
         const transient = error instanceof EnvaiError ? [429,502,503,504].includes(error.httpStatus) : !(error instanceof ProtocolError);
         if (operation.method !== 'GET' || !transient || attempt >= this.#retries) throw error instanceof EnvaiError || error instanceof ProtocolError ? error : new TransportError();
         const wait = Math.min(this.#maxDelay, retryAfterMs(response?.headers.get('retry-after') ?? null) ?? this.#baseDelay * 2 ** attempt * (0.5 + Math.random()));
         this.observe({ kind: 'request.retry', operation: operation.id, method: operation.method, status: response?.status, attempt: attempt + 1 });
         clearTimeout(timer);
+        assertLive?.();
         await delay(wait, options.signal);
       } finally {
         clearTimeout(timer);
