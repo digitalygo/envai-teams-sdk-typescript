@@ -1,10 +1,10 @@
 {
   "repository": "digitalygo/envai-teams",
-  "commit": "942e61b745914617d2c146ace2a4b311850729f7",
+  "commit": "3d0ea93c37c311d37311a352781117978d7c27b7",
   "apiVersion": "3.0.0",
   "atpVersion": 3,
   "operationCount": 93,
-  "serverOperationCount": 148,
+  "serverOperationCount": 150,
   "unsupportedOperations": [
     "createApiKey",
     "listApiKeys",
@@ -26,9 +26,9 @@
     },
     "openapi.yaml": {
       "repository_path": "packages/contracts/openapi.yaml",
-      "bytes": 528175,
-      "sha256": "0abadb9f0e1ceb1570194fcec8eac71a7ce1678d96c682f2abd65b01afefdb4b",
-      "git_blob_sha": "cd727db3278763f604dd5b485c388136c639c3a5"
+      "bytes": 535839,
+      "sha256": "11015f276ac49f3b2c920c4ab2436a383c550d681c28a2fb5df91c8f64242091",
+      "git_blob_sha": "7cd8ea4b1280b00bf4f99355c7538e755cff1747"
     },
     "events.json": {
       "repository_path": "packages/contracts/events.json",
@@ -60,8 +60,8 @@
       "snapshot_path": "contracts/openapi.json",
       "source_repository_path": "packages/contracts/openapi.yaml",
       "origin": "Generated JSON representation of the pinned OpenAPI YAML; not an upstream repository file.",
-      "bytes": 697866,
-      "sha256": "922a6bc6cc10c5be1cf2cefcdbe09f12f6edc6ab72806342ad311eb091ee8f21"
+      "bytes": 707832,
+      "sha256": "514302fd3b15220d2413100241afccdbb7ffde1abf1c9e9f7bf47e867db0a9bf"
     }
   },
   "shared_fixtures": {
@@ -91,7 +91,7 @@
     }
   },
   "sha256": {
-    "openapi.yaml": "0abadb9f0e1ceb1570194fcec8eac71a7ce1678d96c682f2abd65b01afefdb4b",
+    "openapi.yaml": "11015f276ac49f3b2c920c4ab2436a383c550d681c28a2fb5df91c8f64242091",
     "events.json": "991c54a2a7d3a759b82bd996c43512fb15da29694e705f5fc5a500679c991a1a",
     "events-v2.json": "88d41835f88c0cc4ad071b06ed4623882c6b64144baf312c4a095504c98cd7d6",
     "wiki.json": "60dba54f287dd9233a9908b6989b166f9f04f334794177709a7fb79097130015",

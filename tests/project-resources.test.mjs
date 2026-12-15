@@ -597,16 +597,16 @@ test('four current events are typed, billing events are non-terminal with null t
 test('six refreshed contracts carry exact backend hashes, canonical provenance and the new provider error', () => {
   const expected = {
     'smidja-native.json': ['035065640fa4946a2e54297b1a22c69ea736827d38765b0cdaa80a28c3058f8b', '6fd7074e23381d8875fc6e0b3aef4df99ab6297d'],
-    'openapi.yaml': ['0abadb9f0e1ceb1570194fcec8eac71a7ce1678d96c682f2abd65b01afefdb4b', 'cd727db3278763f604dd5b485c388136c639c3a5'],
+    'openapi.yaml': ['11015f276ac49f3b2c920c4ab2436a383c550d681c28a2fb5df91c8f64242091', '7cd8ea4b1280b00bf4f99355c7538e755cff1747'],
     'events.json': ['991c54a2a7d3a759b82bd996c43512fb15da29694e705f5fc5a500679c991a1a', '13579bb0e4c3d276c0df8b1254bef1f43e919ff4'],
     'events-v2.json': ['88d41835f88c0cc4ad071b06ed4623882c6b64144baf312c4a095504c98cd7d6', '02b13b23cd06eacd81059d1ed99e0027769d75e4'],
     'wiki.json': ['60dba54f287dd9233a9908b6989b166f9f04f334794177709a7fb79097130015', '839e5ea2813178d03faa6f8d5f95091dec6f8198'],
     'terminal-snapshot.json': ['4cd4f6b661f8f933aff49eefee666c7be07014ffaf5ca785543ee93432a4bb75', 'e1a0fe1d419789e363c045be972301112a78eea5'],
   };
   assert.equal(manifest.repository, 'digitalygo/envai-teams');
-  assert.equal(manifest.commit, '942e61b745914617d2c146ace2a4b311850729f7');
+  assert.equal(manifest.commit, '3d0ea93c37c311d37311a352781117978d7c27b7');
   assert.equal(manifest.operationCount, 93);
-  assert.equal(manifest.serverOperationCount, 148);
+  assert.equal(manifest.serverOperationCount, 150);
   for (const [name, [hash, blob]] of Object.entries(expected)) {
     assert.equal(sha256('contracts/' + name), hash, name);
     assert.equal(manifest.sources[name].sha256, hash, name);

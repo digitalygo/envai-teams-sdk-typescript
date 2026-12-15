@@ -1357,6 +1357,11 @@ export const operations = {
         "name": "X-Envai-Project-Id",
         "in": "header",
         "required": false
+      },
+      {
+        "name": "require_encryption",
+        "in": "query",
+        "required": false
       }
     ],
     "bodyRequired": false,
