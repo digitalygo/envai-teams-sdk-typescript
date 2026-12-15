@@ -104,3 +104,8 @@ const invalidEventFilters: ProjectEventFilters = { types: [7] };
 // @ts-expect-error Project log views are finite.
 const invalidCatalogFilters: ProjectTypeCatalogFilters = { view: 'events' };
 void usage; void logs; void analytics; void catalog; void usageFilters; void eventFilters; void analyticsFilters; void catalogFilters; void logFilters; void invalidLogTypes; void invalidEventFilters; void invalidCatalogFilters;
+
+void client.images.get({ record: 'igr_01ARZ3NDEKTSV4RRFFQ69G5FAV' });
+void client.images.get({ record: 'igr_01ARZ3NDEKTSV4RRFFQ69G5FAV', require_encryption: '1' });
+// @ts-expect-error The API accepts only the wire literal '1'; omit the field to opt out.
+void client.images.get({ record: 'igr_01ARZ3NDEKTSV4RRFFQ69G5FAV', require_encryption: '0' });

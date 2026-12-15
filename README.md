@@ -70,6 +70,7 @@ Every operation in the reviewed SDK allowlist is a public method, for example `c
 - Path/query parameters are fields of the parameter object. JSON and multipart input go under `body`.
 - Resource and non-paginated collection `{ data: ... }` wrappers are unwrapped. Paginated completion results retain `data`, `links`, and `meta`; model catalogs retain their dedicated envelopes.
 - `204` responses return `undefined`. Binary downloads and the low-level `streamChatEvents`/`chats.eventsResponse` return a `Response`, allowing streaming via `response.body` without buffering the whole file.
+- Set `require_encryption: '1'` on `client.images.get({ record, require_encryption: '1' })` to require encrypted image status. Omit the option for the original behavior. If encryption is disabled or the generation key is missing, the server returns HTTP 404 (`NotFoundError`).
 - Image uploads accept `{ body: { file: new Blob([...], { type: 'image/png' }) } }`. Fetch generates the multipart boundary.
 - Optional provider webhook signature headers go in `RequestOptions.headers`. The webhook primitive is exposed for complete contract coverage; the SDK never calls it automatically.
 - `downloadArtifact` takes current signed `artifact`, `generation`, optional `expires`, and `signature` query fields, in canonical alphabetical order, without a bearer token. It does not accept the historical `path` parameter. Do not log signed URLs.
@@ -119,7 +120,7 @@ V3 duplicate sequence numbers are suppressed; finite legacy replay instead rejec
 
 ## Per-turn model selection
 
-Unreleased source, verified with offline tests and fake providers only. The contracts are fixed at `digitalygo/envai-teams` commit `942e61b745914617d2c146ace2a4b311850729f7`; that is a source pin, not a claim about any deployed server.
+Unreleased source, verified with offline tests and fake providers only. The contracts are fixed at `digitalygo/envai-teams` commit `3d0ea93c37c311d37311a352781117978d7c27b7`; that is a source pin, not a claim about any deployed server.
 
 Set `model` in the message body to pin the root orchestrator model for that one turn. `sendChatMessage`, `sendAndStream` and `sendAndWait` all take it:
 
@@ -304,7 +305,7 @@ Set `strictValidation: true` on `EnvaiClient` to validate every canonical HTTP o
 
 ### Independent jobs and finite choices
 
-The native surface is pinned to Envai commit `942e61b745914617d2c146ace2a4b311850729f7`, the same backend commit as the six bundled shared contracts. Native extensions remain opt-in and default to disabled. Capability discovery is read-only; admission requires `independent_jobs`, choice classification requires `finite_choice_classification`, and delivery without an origin requires `originless_deliveries`. Explicit `strict_model: true` also requires `strict_model`.
+The native surface is pinned to Envai commit `3d0ea93c37c311d37311a352781117978d7c27b7`, the same backend commit as the six bundled shared contracts. Native extensions remain opt-in and default to disabled. Capability discovery is read-only; admission requires `independent_jobs`, choice classification requires `finite_choice_classification`, and delivery without an origin requires `originless_deliveries`. Explicit `strict_model: true` also requires `strict_model`.
 
 `waitForIndependentJob(chatId, taskId, options)` negotiates `independent_jobs` alone and never requires
 `detached_background`. It requires the snapshot to confirm the requested task id, a present `target_chat_id`
