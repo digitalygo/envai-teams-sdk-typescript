@@ -178,6 +178,19 @@ export function validateHttpRequest(id: string, params: Record<string, unknown>,
     }
   }
 }
+export function validateHttpHeaders(id: string, headers: Headers, version: ContractVersion): void {
+  const operation = httpOperation(id, version);
+  for (const [owner, pointer] of [[operation.item, operation.itemPointer], [operation.operation, operation.pointer]] as const) {
+    if (!Array.isArray(owner.parameters)) continue;
+    owner.parameters.forEach((raw, index) => {
+      const parameter = resolveSchema(operation.root, raw, `${pointer}/parameters/${index}`);
+      if (parameter.value.in !== 'header') return;
+      const value = headers.get(String(parameter.value.name));
+      if (value === null) { if (parameter.value.required) throw new ProtocolError(`Missing HTTP ${String(parameter.value.name)}`); return; }
+      if (parameter.value.schema !== undefined) assertHttpSchema(operation, `${parameter.pointer}/schema`, value, `${id} header`);
+    });
+  }
+}
 export function validateHttpResponse(id: string, status: number, value: unknown, version: ContractVersion): void {
   const operation = httpOperation(id, version), responses = schemaObject(operation.operation.responses);
   const code = Object.hasOwn(responses, String(status)) ? String(status) : Object.hasOwn(responses, '2XX') ? '2XX' : undefined;

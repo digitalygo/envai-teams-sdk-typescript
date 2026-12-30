@@ -4,6 +4,18 @@
   "apiVersion": "3.0.0",
   "atpVersion": 3,
   "operationCount": 93,
+  "fullOperationCount": 150,
+  "extendedOperationCount": 115,
+  "extendedOperationCounts": {
+    "human": 100,
+    "callback": 9,
+    "internal": 2,
+    "billing": 4
+  },
+  "unsupportedHumanOperations": [
+    "createImageGeneration",
+    "uploadImage"
+  ],
   "serverOperationCount": 150,
   "unsupportedOperations": [
     "createApiKey",

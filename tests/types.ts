@@ -119,3 +119,28 @@ const missingDefault: ModelDefaults = { orchestrator: null };
 const malformedDefault: ModelDefaults = { orchestrator: 7, subagent: null };
 const readDefault = async (): Promise<string | null> => (await client.models.list()).defaults.orchestrator;
 void unsetDefaults; void mixedDefaults; void missingDefault; void malformedDefault; void readDefault;
+
+
+import { HumanSessionClient, PublicCallbackClient, InternalServiceClient, BillingServiceClient } from '../src/index.js';
+import type { SessionCookies, BillingSigningInput, BillingSignature } from '../src/index.js';
+declare const sessionCookies: SessionCookies;
+declare const billingSigner: (input: BillingSigningInput) => Promise<BillingSignature>;
+const humans = new HumanSessionClient({ baseUrl: 'https://example.test', session: sessionCookies });
+const callbacks = new PublicCallbackClient({ baseUrl: 'https://example.test' });
+const internal = new InternalServiceClient({ baseUrl: 'https://example.test', serviceBearer: 'example' });
+const billing = new BillingServiceClient({ baseUrl: 'http://control-plane', allowPrivateHttp: true, sign: billingSigner });
+void humans.listApiKeys({ 'X-Envai-Project-Id': 'prj_example' });
+void callbacks.receiveStripeBillingWebhook({ 'Stripe-Signature': 'example', body: new Uint8Array() });
+void callbacks.receiveElevenLabsCallback({ 'ElevenLabs-Signature': 'example', body: new Blob() });
+// @ts-expect-error Human key management requires the explicit project scope header.
+void humans.listApiKeys();
+// @ts-expect-error Project-key-only operations are not human methods.
+void humans.streamChatEvents({ chat_id: 'chat' });
+// @ts-expect-error Signed JSON callbacks take the original unmodified bytes.
+void callbacks.receiveStripeBillingWebhook({ 'Stripe-Signature': 'example', body: {} });
+// @ts-expect-error No human or billing credential method is available in internal bearer mode.
+void internal.createApiKey({});
+// @ts-expect-error Reserved signing headers are provided by the billing signer only.
+void billing.checkAdmissionBilling({ 'X-Envai-Billing-Signature': 'example', body: {} });
+// @ts-expect-error No internal service methods are exposed by the human client.
+void humans.reserveBilling({});

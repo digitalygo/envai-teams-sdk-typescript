@@ -1,6 +1,6 @@
 # HTTP operation inventory
 
-Full source snapshot: API 3.0.0, 148 server operations, pinned to backend commit `942e61b745914617d2c146ace2a4b311850729f7`. Reviewed SDK allowlist: 93 operations, of which 90 are callable and 3 API-key management compatibility stubs reject before HTTP. Human administration, company financial and internal server operations are not generated. The 14 project-key operations at the end of the table are unreleased source additions; the `1.0.0-alpha.5` manifest is their baseline, not a release that contains them. Project resource operations require contract 3 and reject contract 2 before HTTP. Paths are relative to /api/v1 except the two origin-level public JWKS routes. ATP v3, completion and authenticated source/wiki routes require negotiation. Explicit legacy methods require read-only contract 2.
+Full source snapshot: API 3.0.0, exactly 150 server operations, pinned to backend commit `3d0ea93c37c311d37311a352781117978d7c27b7`. The original project-key surface remains 93 operations, of which 90 are callable and three human-only API-key compatibility stubs reject before HTTP. `HumanSessionClient` has 100 typed methods (98 wire-callable plus two local paid-image refusals); `PublicCallbackClient` has nine; `InternalServiceClient` has two; `BillingServiceClient` has four. The union is exactly 150. The project-key table below remains the reviewed compatibility inventory; the additional operations are listed separately. Shared 49 dual-auth operations use human session mode as well, except `createImageGeneration` and `uploadImage` which require the project key in the actual paid routes. Paths are relative to `/api/v1` except the explicit origin-level public endpoints and private root billing endpoints. ATP v3, completion and authenticated source/wiki project routes retain negotiation. Explicit legacy methods require read-only contract 2.
 
 | Operation ID / client method | HTTP | Path | Bearer |
 | --- | --- | --- | --- |
@@ -110,3 +110,66 @@ The 14 operations above add workspace and chat deletion, chat rename, four chat 
 | Other operations | `200`. |
 
 Read [API reference](api-reference.md#project-resources) for validation, report helpers, pagination and error behavior.
+
+
+## Additional operation IDs
+
+| Operation ID / method | HTTP | Path | Credential mode |
+| --- | --- | --- | --- |
+| acknowledgeImageGenerationNotification | POST | `/atp/v3/image-generations/notifications` | callback |
+| listImageGenerations | GET | `/images/generations` | human |
+| getImageGenerationHistory | GET | `/images/history/{record}` | human |
+| getAuthCsrf | GET | `/auth/csrf` | human |
+| registerUser | POST | `/auth/register` | human |
+| registerFromInvitation | POST | `/auth/register-from-invitation` | human |
+| login | POST | `/auth/login` | human |
+| forgotPassword | POST | `/auth/password/forgot` | human |
+| resetPassword | POST | `/auth/password/reset` | human |
+| logout | DELETE | `/auth/session` | human |
+| getAuthenticatedUser | GET | `/auth/me` | human |
+| sendEmailVerification | POST | `/auth/email/verification-notification` | human |
+| verifyEmail | GET | `/auth/email/verify/{id}/{hash}` | human |
+| resolveInvitation | POST | `/invitations/resolve` | human |
+| acceptInvitation | POST | `/invitations/accept` | human |
+| listCompanies | GET | `/companies` | human |
+| createCompany | POST | `/companies` | human |
+| getCompany | GET | `/companies/{company_id}` | human |
+| updateCompany | PUT | `/companies/{company_id}` | human |
+| deleteCompany | DELETE | `/companies/{company_id}` | human |
+| getCompanyUsage | GET | `/companies/{company_id}/usage` | human |
+| listCompanyMembers | GET | `/companies/{company_id}/members` | human |
+| updateCompanyMember | PUT | `/companies/{company_id}/members/{user_id}` | human |
+| deleteCompanyMember | DELETE | `/companies/{company_id}/members/{user_id}` | human |
+| listCompanyInvitations | GET | `/companies/{company_id}/invitations` | human |
+| inviteCompanyMember | POST | `/companies/{company_id}/invitations` | human |
+| deleteCompanyInvitation | DELETE | `/companies/{company_id}/invitations/{invitation_id}` | human |
+| resendCompanyInvitation | POST | `/companies/{company_id}/invitations/{invitation_id}/resend` | human |
+| listCompanyProjects | GET | `/companies/{company_id}/projects` | human |
+| createProject | POST | `/companies/{company_id}/projects` | human |
+| getCompanyBillingWallet | GET | `/companies/{company_id}/billing/wallet` | human |
+| listCompanyBillingTransactions | GET | `/companies/{company_id}/billing/transactions` | human |
+| quoteCompanyBillingTopup | POST | `/companies/{company_id}/billing/top-up-quotes` | human |
+| createCompanyBillingTopup | POST | `/companies/{company_id}/billing/top-ups` | human |
+| setupCompanyBillingPaymentMethod | POST | `/companies/{company_id}/billing/payment-methods/setup` | human |
+| updateCompanyAutoRecharge | PUT | `/companies/{company_id}/billing/auto-recharge` | human |
+| receiveStripeBillingWebhook | POST | `/billing/webhooks/stripe` | callback |
+| getProjectSpendLimit | GET | `/projects/{project_id}/spend-limit` | human |
+| updateProjectSpendLimit | PUT | `/projects/{project_id}/spend-limit` | human |
+| getApiKeySpendLimit | GET | `/api-keys/{key_id}/spend-limit` | human |
+| updateApiKeySpendLimit | PUT | `/api-keys/{key_id}/spend-limit` | human |
+| getProject | GET | `/projects/{project_id}` | human |
+| updateProject | PUT | `/projects/{project_id}` | human |
+| deleteProject | DELETE | `/projects/{project_id}` | human |
+| listProjectMembers | GET | `/projects/{project_id}/members` | human |
+| assignProjectMember | PUT | `/projects/{project_id}/members/{user_id}` | human |
+| unassignProjectMember | DELETE | `/projects/{project_id}/members/{user_id}` | human |
+| listUsers | GET | `/users` | human |
+| getUser | GET | `/users/{user_id}` | human |
+| updateUserPlatformRole | PUT | `/users/{user_id}/platform-role` | human |
+| receiveElevenLabsCallback | POST | `/wiki/providers/elevenlabs/callback` | callback |
+| internalWikiDispatch | POST | `/internal/wiki/dispatch` | internal |
+| internalChatAttachmentResolve | POST | `/internal/chat-attachments/resolve` | internal |
+| checkAdmissionBilling | POST | `/internal/v1/billing/admissions/check` | billing |
+| reserveBilling | POST | `/internal/v1/billing/reservations` | billing |
+| settleBilling | POST | `/internal/v1/billing/reservations/{reservation_id}/settle` | billing |
+| releaseBilling | POST | `/internal/v1/billing/reservations/{reservation_id}/release` | billing |
