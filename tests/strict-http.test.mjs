@@ -55,3 +55,20 @@ test('strict capability discovery preserves feature maps and additive future fam
  }
  for(const features of [{future:'true'},[1],null]){const c=new EnvaiClient({baseUrl:'https://offline.test',strictValidation:true,fetch:async()=>json({...capabilities,features})});await assert.rejects(c.getCapabilities(),ProtocolError);}
 });
+
+test('model defaults preserve explicit null and required role keys in strict and relaxed clients',async()=>{
+ for(const contractVersion of [2,3]){
+  for(const strictValidation of [true,false]){
+   for(const defaults of [{orchestrator:null,subagent:null},{orchestrator:'openai/example',subagent:null},{orchestrator:null,subagent:'deepseek/example'},{orchestrator:'openai/example',subagent:'deepseek/example'}]){
+    const body={object:'list',data:[],defaults:{...defaults,future_role:'example'}};
+    const c=new EnvaiClient({baseUrl:'https://offline.test',contractVersion,strictValidation,fetch:async(url,init)=>{assert.equal(new URL(url).pathname,'/api/v1/models');assert.equal(init.method,'GET');return json(body);}});
+    assert.deepEqual(await c.listModels(),body);
+    assert.deepEqual(await c.models.list(),body);
+   }
+  }
+  for(const body of [{object:'list',data:[]},{object:'list',data:[],defaults:null},{object:'list',data:[],defaults:[]},{object:'list',data:[],defaults:{orchestrator:null}},{object:'list',data:[],defaults:{subagent:null}},{object:'list',data:[],defaults:{orchestrator:42,subagent:null}},{object:'list',data:[],defaults:{orchestrator:null,subagent:false}},{object:'list',data:[],defaults:{orchestrator:{},subagent:null}},{object:'list',data:[{}],defaults:{orchestrator:null,subagent:null}}]){
+   const c=new EnvaiClient({baseUrl:'https://offline.test',contractVersion,strictValidation:true,fetch:async()=>json(body)});
+   await assert.rejects(c.listModels(),ProtocolError);
+  }
+ }
+});

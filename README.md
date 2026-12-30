@@ -137,6 +137,7 @@ const result = await client.sendAndWait(
 const next = await client.sendAndWait(chat.id, { message: 'And the risks?' });
 ```
 
+- `models.defaults.orchestrator` and `models.defaults.subagent` are required keys with type `string | null`: `null` means no platform default is configured for that role. The SDK preserves both values, including under `strictValidation: true`, without changing the pinned upstream contract snapshots. Strict validation still rejects missing keys or non-string, non-null values.
 - Use an exact, case-sensitive `id` copied from an `llm` entry of `GET /models`. The SDK does not trim, fold case, translate aliases or prefetch the catalog. It has no client-side model list and no allowlist.
 - `selectable` is guidance and `selectable: false` is retained as received. It is not a permission gate: the SDK sends the model anyway and the server decides.
 - The model applies to that turn's root only. It never changes team, agent, chat or default configuration, and it is not carried to later calls. Omitting `model` returns to the normal configured cascade.

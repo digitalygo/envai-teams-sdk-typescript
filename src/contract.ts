@@ -34,8 +34,15 @@ function safeIntegers(schema: unknown): unknown {
 const read = (name: string) => safeIntegers(JSON.parse(readFileSync(new URL('../contracts/' + name, import.meta.url), 'utf8'))) as object;
 const wiki = read('wiki.json');
 ajv.addSchema(wiki, 'urn:envai:wiki');
-const current = read('openapi.json');
-const legacy = read('openapi-v2.json');
+function readHttpContract(name: string): object {
+  const contract = read(name) as { components: { schemas: { ModelDefaults: { properties: Record<'orchestrator' | 'subagent', { type: string | string[] }> } } } };
+  const defaults = contract.components.schemas.ModelDefaults.properties;
+  defaults.orchestrator.type = ['string', 'null'];
+  defaults.subagent.type = ['string', 'null'];
+  return contract;
+}
+const current = readHttpContract('openapi.json');
+const legacy = readHttpContract('openapi-v2.json');
 ajv.addSchema(current, 'urn:envai:http:v3');
 ajv.addSchema(legacy, 'urn:envai:http:v2');
 const validators = new Map<string, ValidateFunction>();

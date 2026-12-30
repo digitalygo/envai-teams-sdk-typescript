@@ -109,3 +109,13 @@ void client.images.get({ record: 'igr_01ARZ3NDEKTSV4RRFFQ69G5FAV' });
 void client.images.get({ record: 'igr_01ARZ3NDEKTSV4RRFFQ69G5FAV', require_encryption: '1' });
 // @ts-expect-error The API accepts only the wire literal '1'; omit the field to opt out.
 void client.images.get({ record: 'igr_01ARZ3NDEKTSV4RRFFQ69G5FAV', require_encryption: '0' });
+
+import type { ModelDefaults } from '../src/index.js';
+const unsetDefaults: ModelDefaults = { orchestrator: null, subagent: null };
+const mixedDefaults: ModelDefaults = { orchestrator: 'openai/example', subagent: null };
+// @ts-expect-error Both role keys are required even when unset.
+const missingDefault: ModelDefaults = { orchestrator: null };
+// @ts-expect-error Configured defaults are model ID strings, not numbers.
+const malformedDefault: ModelDefaults = { orchestrator: 7, subagent: null };
+const readDefault = async (): Promise<string | null> => (await client.models.list()).defaults.orchestrator;
+void unsetDefaults; void mixedDefaults; void missingDefault; void malformedDefault; void readDefault;
