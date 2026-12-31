@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { EnvaiClient, canonicalize, JwksCache, ToolRequestVerifier, SignatureError, ClientToolRegistry, ClientToolRunner, MemoryToolStateStore, ToolExecutionError, ConflictError, NotFoundError, parseEvent } from '../dist/index.js';
+import { PIIToolOutput, EnvaiClient, canonicalize, JwksCache, ToolRequestVerifier, SignatureError, ClientToolRegistry, ClientToolRunner, MemoryToolStateStore, ToolExecutionError, ConflictError, NotFoundError, parseEvent } from '../dist/index.js';
 import { signatures,requestEvent,event,chatId,turnId,tick,json,sse } from './helpers.mjs';
 import {negotiatedFetch} from './helpers.mjs';
 const verification = () => new ToolRequestVerifier({get:async()=>signatures.jwks});
@@ -233,4 +233,18 @@ test('a missing claim after the signed handler finishes blocks output submission
  const r=runner({store,registry:registry((_,context)=>{effects++;assert.equal(records.get(context.idempotencyKey).state,'claimed');records.delete(context.idempotencyKey);return 'local effect completed but claim is gone';})});
  await r.instance.accept(signed());await r.instance.drain();
  assert.equal(effects,1);assert.equal(transitions,1);assert.equal(records.size,0);assert.equal(r.submissions.length,0);
+});
+
+test('signed tool optional PII selection is call-local, validated and outside application output',async()=>{
+ const reg=new ClientToolRegistry().register({name:'fixture_echo', parameters:{type:'object'},
+   pii:{output:{'/response':'optional','/id':'none'}},
+   handler:async args=>new PIIToolOutput({response:'synthetic',id:7},args.select?['/response']:[])});
+ const {instance,submissions}=runner({registry:reg});
+ const first=signed({select:true}),second=signed({select:false});
+ await instance.accept(first);await instance.accept(first);await instance.drain();
+ await instance.accept(second);await instance.drain();
+ assert.equal(submissions.length,2);
+ assert.deepEqual(submissions[0].body.pii_fields,['/response']);
+ assert.deepEqual(JSON.parse(submissions[0].body.output),{response:'synthetic',id:7});
+ assert.equal(Object.hasOwn(submissions[1].body,'pii_fields'),false);
 });

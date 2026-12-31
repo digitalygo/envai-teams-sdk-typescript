@@ -71,6 +71,33 @@ export function retryAfterMs(header: string | null, now = Date.now()): number | 
   const result = /^\d+(\.\d+)?$/.test(header) ? seconds * 1000 : Date.parse(header) - now;
   return Number.isFinite(result) ? Math.max(0, result) : undefined;
 }
+type ProtectedContextErrorCode = 'protected_context_unavailable' | 'invalid_protected_context' | 'protected_context_conflict';
+async function readProtectedContextErrorCode(response: Response, recovery: boolean, send: boolean): Promise<ProtectedContextErrorCode | null> {
+  const expected: ProtectedContextErrorCode | null = recovery && [409,503].includes(response.status) ? 'protected_context_unavailable'
+    : send && response.status === 422 ? 'invalid_protected_context'
+    : send && response.status === 409 ? 'protected_context_conflict' : null;
+  if (!expected || !response.body) {
+    await response.body?.cancel();
+    return null;
+  }
+  const reader = response.body.getReader();
+  try {
+    const bytes = new Uint8Array(8192);
+    let used = 0;
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (used + value.length > bytes.length) { await reader.cancel(); return null; }
+      bytes.set(value, used); used += value.length;
+    }
+    const value: unknown = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes.subarray(0, used)));
+    const code = (value as {error?:{code?:unknown}} | null)?.error?.code;
+    return code === expected ? expected : null;
+  } catch {
+    return null;
+  } finally { reader.releaseLock(); }
+}
+
 export class HttpTransport {
   readonly nativeTasks: boolean; readonly strictValidation: boolean;
   readonly baseUrl: string; readonly jwksUrl: string; readonly #contractVersion: ContractVersion;
@@ -131,11 +158,18 @@ export class HttpTransport {
     const values = params as Record<string, unknown>;
     const taskReadCapability = operation.id === 'getDetachedTask' ? waiterCapability : undefined;
     const projectResource = isProjectResourceOperation(operation.id);
-    const recovery = operation.id === 'recoverChatDictionary';
+    const protectedRecovery = operation.id === 'recoverProtectedContext';
+    const recovery = operation.id === 'recoverChatDictionary' || protectedRecovery;
     const message = operation.id === 'sendChatMessage';
     if (recovery && this.contractVersion !== 3) throw new CompatibilityError('Dictionary recovery requires contract 3');
     const wireMessage = message ? JSON.stringify(values.body) : undefined;
     const protectedMessage = message && prepareMessagePrivacy(wireMessage, values.body, values);
+    const submittedMessage = message && wireMessage !== undefined ? JSON.parse(wireMessage) as Record<string,unknown> : undefined;
+    const hasProtectedContext = submittedMessage !== undefined && (Object.hasOwn(submittedMessage, 'protected_context') || Object.hasOwn(submittedMessage, 'resume_after_seq'));
+    if (hasProtectedContext && !protectedMessage) throw new ProtocolError('Protected context requires anonymize=true');
+    if (submittedMessage?.protected_context && typeof submittedMessage.resume_after_seq === 'number' && submittedMessage.resume_after_seq < (submittedMessage.protected_context as {source_seq:number}).source_seq) throw new ProtocolError('Resume cursor precedes protected context');
+    const policyBody = message ? submittedMessage : values.body;
+    const toolPIIRequested = policyBody !== null && typeof policyBody === 'object' && ['pii','pii_fields','tool_pii_fields'].some(k=>Object.hasOwn(policyBody,k));
     // Every attachment decision below reads this snapshot of the exact serialized body: the
     // idempotency requirement, the capability gates and the acceptance correlation.
     const attachmentIds = message ? submittedAttachmentIds(wireMessage) : Object.freeze([] as string[]);
@@ -261,13 +295,16 @@ export class HttpTransport {
         headers.delete('content-type'); body = data;
       } else { headers.set('content-type', 'application/json'); body = message ? wireMessage : JSON.stringify(requestBody); }
     }
+    if (hasProtectedContext && !headers.has('Idempotency-Key')) throw new ProtocolError('Protected context requires Idempotency-Key');
     if (attachmentIds.length && !headers.has('Idempotency-Key')) throw new TypeError('Attachment messages require Idempotency-Key');
     let independentJobs = false;
-    if (negotiated && !taskReadCapability && (operation.method !== 'GET' || backgroundFeature || recovery)) {
+    if ((negotiated || toolPIIRequested) && !taskReadCapability && (operation.method !== 'GET' || backgroundFeature || recovery)) {
       const capabilities = await this.negotiate(options);
       independentJobs = hasCapabilityFeature(capabilities.features, "independent_jobs");
       const required = [backgroundFeature];
       if (privateOperation) required.push('pii_anonymization');
+      if (protectedRecovery || hasProtectedContext) required.push('protected_client_context_v1');
+      if (toolPIIRequested) required.push('tool_pii_policy_v1');
       if (this.nativeTasks && atp) required.push('detached_background');
       const request = requestBody as { strict_model?: boolean; notify_origin?: boolean; origin_turn_id?: string } | undefined;
       if (operation.id === 'deliverWorkflowResult' && !request?.origin_turn_id) required.push('originless_deliveries');
@@ -307,13 +344,12 @@ export class HttpTransport {
         if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw new ProtocolError('Redirect refused; credentials and signed URLs must not be forwarded'); }
         if (!response.ok) {
           if (privateOperation) {
-            // A private answer is classified from the HTTP status alone: a failed privacy read is
-            // not a safe channel for server text, so no returned field decides the classification
-            // and no type, code, message or details is retained.
-            await response.body?.cancel();
+            // No raw response error survives. Only the exact documented recovery
+            // condition for this endpoint/status may accompany the status classification.
+            const code = await readProtectedContextErrorCode(response, protectedRecovery, hasProtectedContext);
             const unavailable = response.status === 426 || response.status === 404 && atp && !backgroundFeature && !recovery;
             if (negotiated && unavailable) throw new CompatibilityError('Selected Envai contract is not supported by this server');
-            throw privateError(response.status);
+            throw privateError(response.status, code);
           }
           let data: unknown;
           try { data = await response.json(); } catch { data = null; }
@@ -350,10 +386,12 @@ export class HttpTransport {
             throw new ProtocolError('Invalid protected response; raw payload omitted');
           }
           if (recoveryScope) {
-            if (response.headers.get('Cache-Control')?.trim().toLowerCase() !== 'no-store') {
+            if (protectedRecovery ? !response.headers.get('Cache-Control')?.split(',').some(v=>v.trim().toLowerCase()==='no-store') : response.headers.get('Cache-Control')?.trim().toLowerCase() !== 'no-store') {
               throw new ProtocolError('Dictionary response did not confirm no-store');
             }
-            assertDictionaryScope(data, recoveryScope);
+            if (protectedRecovery) {
+              if ((data as {turn_id?: unknown}).turn_id !== recoveryScope.turn_id) throw new ProtocolError('Protected context response does not match the requested turn');
+            } else assertDictionaryScope(data, recoveryScope);
           }
           return data as T;
         }
@@ -361,7 +399,12 @@ export class HttpTransport {
         if(this.strictValidation) validateHttpResponse(operation.id,response.status,data,this.contractVersion);
         if (operation.unwrap) {
           if (!data || typeof data !== 'object' || !('data' in data)) throw new ProtocolError('Missing resource data envelope', data);
-          return validateResponse(operation.id, (data as { data: T }).data, this.contractVersion) as T;
+          const resource = validateResponse(operation.id, (data as { data: T }).data, this.contractVersion) as T;
+          if (['createProjectTool','updateProjectTool'].includes(operation.id) && toolPIIRequested) {
+            const canonicalPolicy = (policy: unknown) => JSON.stringify(Object.fromEntries(Object.entries((policy ?? {}) as Record<string,Record<string,unknown>>).filter(([,v])=>Object.keys(v).length).sort().map(([k,v])=>[k,Object.fromEntries(Object.entries(v).sort())])));
+            if (canonicalPolicy((resource as {pii?:unknown}).pii) !== canonicalPolicy((policyBody as {pii?:unknown}).pii)) throw new ProtocolError('Tool response did not confirm requested PII policy');
+          }
+          return resource;
         }
         if (attachmentIds.length && JSON.stringify((data as { attachment_ids?: string[] }).attachment_ids) !== JSON.stringify(attachmentIds)) throw new ProtocolError('Message acceptance omitted or changed attachment IDs', data);
         const validated = validateResponse(operation.id, data, this.contractVersion);
@@ -380,7 +423,7 @@ export class HttpTransport {
         await delay(wait, options.signal);
       } finally {
         clearTimeout(timer);
-        this.observe({ kind: 'request.end', operation: operation.id, method: operation.method, status: response?.status, requestId: response?.headers.get('x-request-id') ?? undefined, durationMs: Date.now() - start, attempt });
+        this.observe({ kind: 'request.end', operation: operation.id, method: operation.method, status: response?.status, requestId: privateOperation ? undefined : response?.headers.get('x-request-id') ?? undefined, durationMs: Date.now() - start, attempt });
       }
     }
   }

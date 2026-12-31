@@ -11,7 +11,7 @@ export function prepareMessagePrivacy(wire: string | undefined, requested: unkno
   if (object(requested)?.anonymize === true && submitted?.anonymize !== true) {
     throw new ProtocolError('Message serialization did not preserve the privacy request');
   }
-  if (!submitted || (!Object.hasOwn(submitted, 'anonymize') && !Object.hasOwn(submitted, 'dictionary'))) return false;
+  if (!submitted || (!Object.hasOwn(submitted, 'anonymize') && !Object.hasOwn(submitted, 'dictionary') && !Object.hasOwn(submitted, 'protected_context') && !Object.hasOwn(submitted, 'tool_pii_fields') && !Object.hasOwn(submitted, 'resume_after_seq'))) return false;
   try {
     validateHttpRequest('sendChatMessage', { ...params, body: submitted }, 3);
   } catch {

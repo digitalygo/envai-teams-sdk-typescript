@@ -25,7 +25,8 @@
     "docs/MIGRATION_V3.md",
     "docs/CHAT_ATTACHMENTS.md",
     "docs/BACKGROUND.md",
-    "docs/DEFINITIONS.md"
+    "docs/DEFINITIONS.md",
+    "docs/PII_CONTEXT.md"
   ],
   "scripts": {
     "generate": "node scripts/generate.mjs",

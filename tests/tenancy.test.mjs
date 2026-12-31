@@ -24,7 +24,7 @@ test('tenancy validation rejects missing ownership and invalid nullable types',(
 });
 test('ProjectTool canonical methods and deprecated aliases preserve the project endpoint',async()=>{
  assert.ok(operations.getProjectTool);assert.equal(operations.getUserTool,undefined);
- for(const name of ['getProjectTool','getUserTool']){const client=new EnvaiClient({baseUrl:'https://offline.test',apiKey:'project-key',strictValidation:true,fetch:async(url,init)=>{assert.equal(new URL(url).pathname,'/api/v1/tools/echo');assert.equal(init.headers.get('authorization'),'Bearer project-key');return json({data:responses.ProjectTool});}});assert.deepEqual(await client[name]({name:'echo'}),responses.ProjectTool);}
+ for(const name of ['getProjectTool','getUserTool']){const client=new EnvaiClient({baseUrl:'https://offline.test',apiKey:'project-key',strictValidation:true,fetch:async(url,init)=>{assert.equal(new URL(url).pathname,'/api/v1/tools/echo');assert.equal(init.headers.get('authorization'),'Bearer project-key');return json({data:{...responses.ProjectTool,pii:{}}});}});assert.deepEqual(await client[name]({name:'echo'}),{...responses.ProjectTool,pii:{}});}
  const legacy={...responses.ProjectTool};delete legacy.project_id;delete legacy.created_by_user_id;
  const old=new EnvaiClient({baseUrl:'https://offline.test',contractVersion:2,strictValidation:true,fetch:async()=>json({data:legacy})});assert.deepEqual(await old.getUserTool({name:'echo'}),legacy);
 });

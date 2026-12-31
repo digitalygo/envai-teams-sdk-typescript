@@ -122,3 +122,17 @@ test('TOOLING-03 set order is canonical, team order significant, Unicode literal
 test('TOOLING-06 tool rename creates new identity and prunes old only explicitly',async()=>{
  const m=document(manifest().tools.echo),store=new MemoryDefinitionStateStore(),r=remote(),sync=new DefinitionSynchronizer('a',store,r,m);await sync.sync();r.calls.length=0;m.tools.renamed={...m.tools.echo,name:'renamed'};delete m.tools.echo;await sync.sync();assert.deepEqual(r.calls.map(c=>c.method),['createTool']);assert.equal(r.data.tool.length,2);r.calls.length=0;await sync.sync({prune:true});assert.deepEqual(r.calls.map(c=>c.method),['deleteTool']);assert.equal(r.data.tool[0].name,'renamed');
 });
+
+test('managed removal clears nonempty PII policy, empty response and omitted desired are equivalent',async()=>{
+ const r=remote(),store=new MemoryDefinitionStateStore(),m=document(manifest().tools.echo);
+ m.tools.echo.pii={output:{'/response':'required'}};
+ const first=new DefinitionSynchronizer('a',store,r,m);
+ assert.equal((await first.sync()).manifest_ready,true);
+ delete m.tools.echo.pii;
+ const next=new DefinitionSynchronizer('a',store,r,m);
+ assert.equal((await next.sync()).manifest_ready,true);
+ assert.deepEqual(r.calls.at(-1).payload.pii,{});
+ const before=r.calls.length;
+ assert.equal((await next.sync()).manifest_ready,true);
+ assert.equal(r.calls.length,before);
+});

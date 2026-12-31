@@ -192,7 +192,7 @@ test('generated convenience groups preserve flat aliases and expose no automatic
     assert.equal(client.projectReports[name], undefined);
   }
   for (const name of ['createCompany', 'getCompanyUsage', 'getProjectSpendLimit', 'updateProjectSpendLimit', 'createCompanyBillingTopup', 'reserveBilling', 'internalWikiDispatch', 'updateApiKeySpendLimit']) assert.equal(client[name], undefined);
-  assert.equal(Object.keys(operations).length, 93);
+  assert.equal(Object.keys(operations).length, 94);
   assert.equal(isProjectResourceOperation('getProjectLogs'), true);
   assert.equal(isProjectResourceOperation('createCompany'), false);
 });
@@ -605,8 +605,8 @@ test('six refreshed contracts carry exact backend hashes, canonical provenance a
   };
   assert.equal(manifest.repository, 'digitalygo/envai-teams');
   assert.equal(manifest.commit, '3d0ea93c37c311d37311a352781117978d7c27b7');
-  assert.equal(manifest.operationCount, 93);
-  assert.equal(manifest.serverOperationCount, 150);
+  assert.equal(manifest.operationCount, 94);
+  assert.equal(manifest.serverOperationCount, 151);
   for (const [name, [hash, blob]] of Object.entries(expected)) {
     assert.equal(sha256('contracts/' + name), hash, name);
     assert.equal(manifest.sources[name].sha256, hash, name);

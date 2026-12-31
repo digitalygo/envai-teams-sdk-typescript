@@ -142,14 +142,14 @@ export type ChatAttachment = { "attachment_id": string; "workspace_id": string; 
 export type ChatAttachmentResource = { "data": ChatAttachment; [key: string]: unknown };
 export type ChatAttachmentCollection = { "data": { "attachments": Array<ChatAttachment>; [key: string]: unknown }; [key: string]: unknown };
 export type ChatAttachmentUploadRequest = { "file": Blob; "mode"?: "native" | "protected_text" };
-export type ChatMessageRequest = { "message": string; "attachment_ids"?: Array<string>; "model"?: string; "strict_model"?: boolean; "anonymize"?: boolean; "dictionary"?: { [key: string]: string }; [key: string]: unknown };
+export type ChatMessageRequest = ({ "message": string; "attachment_ids"?: Array<string>; "model"?: string; "strict_model"?: boolean; "anonymize"?: boolean; "dictionary"?: { [key: string]: string }; "protected_context"?: ProtectedContextInput; "tool_pii_fields"?: { [key: string]: ToolPIISelection }; "resume_after_seq"?: number; [key: string]: unknown });
 export type ChatMessageAccepted = { "status": "accepted"; "turn_id": string; "attachment_ids"?: Array<string>; "anonymize"?: true; [key: string]: unknown };
 export type DictionaryRecoveryResponse = (ChatDictionaryResponse | TurnDictionaryResponse);
 export type ChatDictionaryResponse = { "chat_id": string; "dictionary": PIIDictionary; "dictionary_revision": number };
 export type TurnDictionaryResponse = { "chat_id": string; "turn_id": string; "dictionary_delta": PIIDictionary; "dictionary_revision": number };
 export type PIIDictionary = { [key: string]: string };
 export type TurnAccepted = { "turn_id": string; [key: string]: unknown };
-export type ToolOutputRequest = { "call_id": string; "output": string; "is_error"?: boolean; [key: string]: unknown };
+export type ToolOutputRequest = { "call_id": string; "output": string; "pii_fields"?: Array<string>; "is_error"?: boolean; [key: string]: unknown };
 export type ApprovalRequest = { "approval_id": string; "approve": boolean; "reason"?: string; [key: string]: unknown };
 export type SteerRequest = { "text": string; "target_agent_id"?: string | null; [key: string]: unknown };
 export type ForkChatRequest = { "destination_chat_id": string; [key: string]: unknown };
@@ -164,11 +164,11 @@ export type WorkspaceCollection = { "data": Array<Workspace>; [key: string]: unk
 export type WorkspaceMetadata = ({ [key: string]: unknown } | Array<unknown>);
 export type WorkspaceCreateRequest = { "name": string; "metadata"?: WorkspaceMetadata; [key: string]: unknown };
 export type WorkspaceUpdateRequest = ({ "name"?: string; "metadata"?: WorkspaceMetadata; [key: string]: unknown } & ({ "name": string } | { "metadata": WorkspaceMetadata }));
-export type ProjectTool = { "id": string; "name": string; "kind": "client"; "description": string | null; "parameters": { [key: string]: unknown }; "timeout_seconds": number; "created_at": string; "updated_at": string };
+export type ProjectTool = { "id": string; "name": string; "kind": "client"; "description": string | null; "parameters": { [key: string]: unknown }; "pii": ToolPIIPolicy; "timeout_seconds": number; "created_at": string; "updated_at": string };
 export type ProjectToolResource = { "data": ProjectTool; [key: string]: unknown };
 export type ProjectToolCollection = { "data": Array<ProjectTool>; [key: string]: unknown };
-export type ProjectToolCreateRequest = { "name": string; "kind"?: "client"; "description"?: string | null; "parameters": { "type": "object"; [key: string]: unknown }; "timeout_seconds"?: number };
-export type ProjectToolUpdateRequest = ({ "description"?: string | null; "parameters"?: { "type": "object"; [key: string]: unknown }; "timeout_seconds"?: number } & ({ "description": string | null } | { "parameters": { "type": "object"; [key: string]: unknown } } | { "timeout_seconds": number }));
+export type ProjectToolCreateRequest = { "name": string; "kind"?: "client"; "description"?: string | null; "parameters": { "type": "object"; [key: string]: unknown }; "pii"?: ToolPIIPolicy; "timeout_seconds"?: number };
+export type ProjectToolUpdateRequest = ({ "description"?: string | null; "parameters"?: { "type": "object"; [key: string]: unknown }; "pii"?: ToolPIIPolicy; "timeout_seconds"?: number } & ({ "description": string | null } | { "parameters": { "type": "object"; [key: string]: unknown } } | { "timeout_seconds": number } | { "pii": ToolPIIPolicy }));
 export type ProjectSkill = { "id": string; "project_id": string; "created_by_user_id": string | null; "name": string; "description": string | null; "content": string; "created_at": string; "updated_at": string };
 export type ProjectSkillResource = { "data": ProjectSkill; [key: string]: unknown };
 export type ProjectSkillCollection = { "data": Array<ProjectSkill>; [key: string]: unknown };
@@ -259,6 +259,13 @@ export type ActivityEventTypeGroups = { "items": Array<{ "type": string; "count"
 export type ActivityToolGroups = { "items": Array<{ "tool_name": string; "kind": string | null; "count": number }>; "other_count": number; "omitted_group_count": number; "missing_name_count": number };
 export type ProjectActivityAnalytics = { "window": { "from": string; "to": string; "timezone": "UTC"; "api_key_id": string | null; "chat_id": string | null }; "coverage": { "source": "retained_chat_events"; "aggregation": "all_retained_matching_rows"; "execution_history_complete": false; "configured_retention_days": number; "observed_event_count": number; "oldest_observed_at": string | null; "newest_observed_at": string | null }; "daily": Array<ActivityDailyCounts>; "event_types": ActivityEventTypeGroups; "tools": ActivityToolGroups; "failures": { "turn_event_count": number; "agent_event_count": number; "tool_event_count": number; "tool_result_unknown_status_count": number }; "durations": { "tool_execution": ActivityDurationDistribution; "turn_execution": ActivityDurationDistribution }; "file_reads": Array<{ "tool_name": "read" | "wiki_read" | "skill_read" | "wiki_read_source" | "wiki_read_artifact"; "count": number }> };
 export type ProjectActivityAnalyticsResource = { "data": ProjectActivityAnalytics };
+export type ProtectedContextMessage = { "role": "system" | "user" | "assistant" | "tool"; "content": string; "compact"?: boolean; "attachment"?: boolean; "tool_calls"?: Array<{ "id": string; "name": string; "arguments": string }>; "tool_call_id"?: string };
+export type ProtectedContextInput = { "turn_id": string; "source_seq": number; "messages": Array<ProtectedContextMessage>; "dictionary_revision": number; "receipt": string; "dictionary": PIIDictionary };
+export type ProtectedContextResponse = { "turn_id": string; "source_seq": number; "messages": Array<ProtectedContextMessage>; "dictionary_revision": number; "receipt": string; "dictionary": PIIDictionary };
+export type ToolPIIFieldMode = "none" | "required" | "optional";
+export type ToolPIIFieldMap = { [key: string]: ToolPIIFieldMode };
+export type ToolPIIPolicy = { "input"?: ToolPIIFieldMap; "output"?: ToolPIIFieldMap };
+export type ToolPIISelection = { "input"?: Array<string>; "output"?: Array<string> };
 /** @deprecated Tools are project-scoped; use ProjectTool. */
 export type UserTool = ProjectTool;
 /** @deprecated Tools are project-scoped; use ProjectToolCreateRequest. */
@@ -627,6 +634,8 @@ export type SettleBillingParams = { "reservation_id": string; body: InternalBill
 export type SettleBillingResult = { "reservation_id": string; "status": "settled" | "unknown"; "notices": Array<InternalBillingNotice> };
 export type ReleaseBillingParams = { "reservation_id": string; body: InternalBillingReleaseRequest };
 export type ReleaseBillingResult = { "reservation_id": string; "status": "released" };
+export type RecoverProtectedContextParams = { "chat_id": string; "turn_id": string };
+export type RecoverProtectedContextResult = ProtectedContextResponse;
 /** @deprecated Use CreateProjectToolParams. */
 export type CreateUserToolParams = CreateProjectToolParams;
 /** @deprecated Use CreateProjectToolResult. */
@@ -835,6 +844,8 @@ export class GeneratedClient {
  getProjectUsage(params: GetProjectUsageParams, options: RequestOptions = {}): Promise<GetProjectUsageResult> { return this.transport.request(operations.getProjectUsage, params, options); }
  /** Project event logs, filters and retained activity analytics */
  getProjectLogs(params: GetProjectLogsParams, options: RequestOptions = {}): Promise<GetProjectLogsResult> { return this.transport.request(operations.getProjectLogs, params, options); }
+ /** Recover the certified protected conversation context */
+ recoverProtectedContext(params: RecoverProtectedContextParams, options: RequestOptions = {}): Promise<RecoverProtectedContextResult> { return this.transport.request(operations.recoverProtectedContext, params, options); }
  /** @deprecated Use createProjectTool; tools now belong to the key project, not the user. */
  createUserTool(params: CreateProjectToolParams, options: RequestOptions = {}): Promise<CreateProjectToolResult> { return this.createProjectTool(params, options); }
  /** @deprecated Use listProjectTools; tools now belong to the key project, not the user. */
@@ -848,7 +859,7 @@ export class GeneratedClient {
  readonly attachments = { upload: this.uploadChatAttachment.bind(this), list: this.listChatAttachments.bind(this), get: this.getChatAttachment.bind(this), retry: this.retryChatAttachment.bind(this), delete: this.deleteChatAttachment.bind(this), download: this.downloadChatAttachment.bind(this) };
  readonly workspaces = { create: this.createWorkspace.bind(this), list: this.listWorkspaces.bind(this), get: this.getWorkspace.bind(this), update: this.updateWorkspace.bind(this), delete: this.deleteWorkspace.bind(this) };
  readonly tools = { create: this.createProjectTool.bind(this), list: this.listProjectTools.bind(this), get: this.getProjectTool.bind(this), update: this.updateProjectTool.bind(this), delete: this.deleteProjectTool.bind(this) };
- readonly chats = { create: this.createChat.bind(this), list: this.listChats.bind(this), get: this.getChat.bind(this), update: this.updateChat.bind(this), delete: this.deleteChat.bind(this), sendMessage: this.sendChatMessage.bind(this), recoverDictionary: this.recoverChatDictionary.bind(this), eventsResponse: this.streamChatEvents.bind(this), cancel: this.cancelChatTurn.bind(this), steer: this.steerChatTurn.bind(this), submitToolOutput: this.resolveChatTool.bind(this), submitApproval: this.resolveChatApproval.bind(this), deliver: this.deliverWorkflowResult.bind(this), delegate: this.delegateToTeam.bind(this), task: this.getDetachedTask.bind(this), cancelTask: this.cancelDetachedTask.bind(this), classifyPhase: this.classifyPhase.bind(this), classifyChoice: this.classifyChoice.bind(this), startJob: this.startIndependentJob.bind(this), fork: this.forkChat.bind(this), restore: this.restoreChat.bind(this) };
+ readonly chats = { create: this.createChat.bind(this), list: this.listChats.bind(this), get: this.getChat.bind(this), update: this.updateChat.bind(this), delete: this.deleteChat.bind(this), sendMessage: this.sendChatMessage.bind(this), recoverDictionary: this.recoverChatDictionary.bind(this), recoverProtectedContext: this.recoverProtectedContext.bind(this), eventsResponse: this.streamChatEvents.bind(this), cancel: this.cancelChatTurn.bind(this), steer: this.steerChatTurn.bind(this), submitToolOutput: this.resolveChatTool.bind(this), submitApproval: this.resolveChatApproval.bind(this), deliver: this.deliverWorkflowResult.bind(this), delegate: this.delegateToTeam.bind(this), task: this.getDetachedTask.bind(this), cancelTask: this.cancelDetachedTask.bind(this), classifyPhase: this.classifyPhase.bind(this), classifyChoice: this.classifyChoice.bind(this), startJob: this.startIndependentJob.bind(this), fork: this.forkChat.bind(this), restore: this.restoreChat.bind(this) };
  readonly chatCrons = { list: this.listChatCrons.bind(this), get: this.getChatCron.bind(this), update: this.updateChatCron.bind(this), delete: this.deleteChatCron.bind(this) };
  readonly completions = { list: this.listCompletions.bind(this), get: this.getCompletion.bind(this) };
  readonly projectSkills = { list: this.listProjectSkills.bind(this), create: this.createProjectSkill.bind(this), get: this.getProjectSkill.bind(this), update: this.updateProjectSkill.bind(this), delete: this.deleteProjectSkill.bind(this) };

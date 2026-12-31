@@ -1,3 +1,4 @@
+import { validatePIIPolicy } from './tool-pii.js';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, extname, basename } from 'node:path';
@@ -30,12 +31,13 @@ export function compileDefinitions(input: unknown, models?: readonly string[]): 
     for (const [key, payload] of Object.entries(map)) {
       requireValue(key.length > 0 && definitionObject(payload), 'Definition keys and payloads must be nonempty');
       requireValue(typeof payload.name === 'string' && payload.name.trim().length > 0 && !remoteNames.has(payload.name), `Invalid/duplicate ${type} name`); remoteNames.add(payload.name);
-      const allowed = type === 'tool' ? ['name', 'kind', 'description', 'parameters', 'timeout_seconds'] : type === 'agent' ? ['name','description','system_prompt','mode','model','tools_enabled','external_tools_enabled','permissions','can_write_knowledge','can_write_skills','config'] : ['name','description','orchestrator_id','members'];
+      const allowed = type === 'tool' ? ['name', 'kind', 'description', 'parameters', 'timeout_seconds', 'pii'] : type === 'agent' ? ['name','description','system_prompt','mode','model','tools_enabled','external_tools_enabled','permissions','can_write_knowledge','can_write_skills','config'] : ['name','description','orchestrator_id','members'];
       requireValue(Object.keys(payload).every(k => allowed.includes(k)), `Unknown ${type} definition property`);
       if ('description' in payload) requireValue(payload.description === null || typeof payload.description === 'string', 'description must be string or null');
       if (type === 'tool') {
         requireValue(payload.name === key && payload.kind === 'client', 'Tool key must equal immutable client tool name');
         requireValue(definitionObject(payload.parameters) && payload.parameters.type === 'object', 'Tool parameters must have an object root');
+        if ('pii' in payload) validatePIIPolicy(payload.pii);
         if (!('timeout_seconds' in payload)) payload.timeout_seconds = 120;
         requireValue(typeof payload.timeout_seconds === 'number' && Number.isInteger(payload.timeout_seconds), 'Tool timeout must be an integer');
         payload.timeout_seconds = Math.max(1, Math.min(600, payload.timeout_seconds));
@@ -96,6 +98,7 @@ export async function loadDefinitions(path: string): Promise<DefinitionManifest>
 export function normalizeDefinition(type: DefinitionType, input: DefinitionPayload, agentIds: Record<string,string> = {}): DefinitionPayload {
   const payload = structuredClone(input);
   for (const key of ['id','user_id','project_id','created_by_user_id','created_at','updated_at']) delete payload[key];
+  if (type === 'tool' && definitionObject(payload.pii) && Object.values(payload.pii).every(v=>definitionObject(v)&&Object.keys(v).length===0)) delete payload.pii;
   if (type === 'agent') {
     for (const field of ['tools_enabled','external_tools_enabled']) if (payload[field] != null) payload[field] = names(payload[field]);
     for (const field of ['description','model','tools_enabled','external_tools_enabled','permissions','config']) if (payload[field] == null || typeof payload[field] === 'object' && Object.keys(payload[field] as object).length === 0) delete payload[field];

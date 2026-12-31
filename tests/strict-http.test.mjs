@@ -37,7 +37,7 @@ test('all 93 canonical operations have request and success schema coverage; bina
    else{otherResponses++;assert.doesNotThrow(()=>validateHttpResponse(id,Number(status),undefined,3));}
   }
  }
- assert.deepEqual([...found].sort(),Object.keys(operations).sort());assert.equal(found.size,93);assert.equal(jsonResponses,77);assert.ok(otherResponses>0);
+ assert.deepEqual([...found].sort(),Object.keys(operations).sort());assert.equal(found.size,94);assert.equal(jsonResponses,78);assert.ok(otherResponses>0);
  assert.throws(()=>validateHttpRequest('unknown',{},3),ProtocolError);
 });
 test('strict legacy historical CRUD uses its pinned schema and still refuses mutations',async()=>{

@@ -91,5 +91,6 @@
   "getWikiCategoryIndex",
   "getWikiWebhookJwks",
   "streamChatEventsLegacy",
-  "getCapabilitiesLegacy"
+  "getCapabilitiesLegacy",
+  "recoverProtectedContext"
 ]

@@ -43,10 +43,10 @@ const statusClassifications: Record<number, string> = {
 };
 /**
  * Error for a private (protected) answer. The classification is derived from the HTTP status
- * alone and no server field is retained: a failed privacy read is not a safe channel for server
- * text, so an untrusted type, code, message or details can never decide or accompany it.
+ * alone. Only a fixed, endpoint/status-matched recovery code may accompany it; arbitrary
+ * returned text, types, details and codes are never retained.
  */
-export function privateError(status: number): EnvaiError {
+export function privateError(status: number, code: 'protected_context_unavailable' | 'invalid_protected_context' | 'protected_context_conflict' | null = null): EnvaiError {
   const type = statusClassifications[status] ?? (status >= 500 ? 'server_error' : 'http_error');
-  return new (errorClass(status, type))(`HTTP ${status}`, status, type, null, null, null);
+  return new (errorClass(status, type))(`HTTP ${status}`, status, type, code, null, null);
 }

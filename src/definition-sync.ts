@@ -102,6 +102,8 @@ export class DefinitionSynchronizer {
       const desired=compileDefinitions(this.manifest)[definitionMap(type)][key];let payload=desired?structuredClone(desired):{};
       if(type==='team' && desired){ const resolve=(local:unknown)=>{const record=state.records[definitionRecordKey('agent',String(local))];if(!record)throw new Error('Agent dependency is not synchronized');return record.remote_id;};payload.orchestrator_id=resolve(payload.orchestrator_id);payload.members=(payload.members as DefinitionPayload[]).map(m=>({...m,agent_definition_id:resolve(m.agent_definition_id)})); }
       let actual=prepared.remote[type][key];
+      // A declarative removal clears the policy; ordinary API omission preserves it.
+      if(type==='tool' && desired && !Object.hasOwn(payload,'pii') && actual && Object.hasOwn(normalizeDefinition(type,actual,ids),'pii')) payload.pii={};
       const previous=state.records[operation.id];
       try {
         const checkpoint=async (pending_action:'create'|'update'|'delete')=>session.save({...previous,type,local_key:key,remote_id:operation.remote_id??'',remote_name:operation.remote_name??String(payload.name),desired_hash:desired?resourceHash(type,key,desired):previous!.desired_hash,last_applied:previous?.last_applied??{},remote_marker:operation.remote_marker,status:'ambiguous',updated_at:new Date().toISOString(),pending_payload:normalizeDefinition(type,payload,ids),pending_action});

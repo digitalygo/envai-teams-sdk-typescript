@@ -2267,6 +2267,33 @@ export const operations = {
     "bodyRequired": false,
     "mode": "json",
     "unwrap": false
+  },
+  "recoverProtectedContext": {
+    "id": "recoverProtectedContext",
+    "method": "GET",
+    "path": "/atp/v3/chats/{chat_id}/protected-context",
+    "public": false,
+    "origin": false,
+    "parameters": [
+      {
+        "name": "chat_id",
+        "in": "path",
+        "required": true
+      },
+      {
+        "name": "X-Envai-Contract-Version",
+        "in": "header",
+        "required": true
+      },
+      {
+        "name": "turn_id",
+        "in": "query",
+        "required": true
+      }
+    ],
+    "bodyRequired": false,
+    "mode": "json",
+    "unwrap": false
   }
 } as const satisfies Record<string, Operation>;
 export const extendedOperations = {

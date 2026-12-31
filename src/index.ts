@@ -8,6 +8,7 @@ export * from './http.js';
 export * from './stream.js';
 export * from './security.js';
 export * from './tools.js';
+export * from './tool-pii.js';
 export { operations, extendedOperations, allOperations } from './operations.js';
 export { HumanSessionClient, PublicCallbackClient, InternalServiceClient, BillingServiceClient } from './extended-transport.js';
 export type { ExtendedClientOptions, HumanSessionOptions, SessionCookies, SessionRequestContext, InternalServiceOptions, BillingServiceOptions, BillingSigningInput, BillingSignature, ExtendedRequestOptions } from './extended-transport.js';

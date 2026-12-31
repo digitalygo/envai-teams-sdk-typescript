@@ -1,3 +1,5 @@
+import { PIIToolOutput, selectedPIIFields, validatePIIPolicy } from './tool-pii.js';
+import type { ToolPIIPolicy } from './generated.js';
 import { createHash } from 'node:crypto';
 import { Ajv, type ValidateFunction } from 'ajv';
 import { Ajv2019 } from 'ajv/dist/2019.js';
@@ -15,6 +17,7 @@ export interface LocalTool<T = Record<string, unknown>> {
   name: string; description?: string;
   parameters: { type: 'object'; [key: string]: unknown };
   timeoutSeconds?: number;
+  pii?: ToolPIIPolicy;
   handler: (args: T, context: ToolContext) => unknown | Promise<unknown>;
 }
 interface RegisteredTool { definition: LocalTool; validate: ValidateFunction; timeoutMs: number; }
@@ -32,7 +35,8 @@ export class ClientToolRegistry {
     if (definition.parameters.type !== 'object') throw new TypeError('Local tool schema root must be object');
     const seconds = definition.timeoutSeconds ?? 120;
     if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) throw new RangeError('timeoutSeconds must be 1..600');
-    const copy = { ...definition, parameters: structuredClone(definition.parameters) } as unknown as LocalTool;
+    if (definition.pii !== undefined) validatePIIPolicy(definition.pii);
+    const copy = { ...definition, parameters: structuredClone(definition.parameters), ...(definition.pii !== undefined ? { pii: structuredClone(definition.pii) } : {}) } as unknown as LocalTool;
     const dialect = typeof copy.parameters.$schema === 'string' ? copy.parameters.$schema.replace(/#$/, '') : copy.parameters.$schema;
     const validator = typeof dialect === 'string' && /^http:\/\/json-schema.org\/draft-0[67]\/schema#?$/.test(dialect) ? this.#legacy
       : dialect === 'https://json-schema.org/draft/2019-09/schema' ? this.#draft2019 : this.#ajv;
@@ -41,14 +45,14 @@ export class ClientToolRegistry {
   }
   get(name: string): RegisteredTool | undefined { return this.#tools.get(name); }
   /** Registration payloads only. Register remotely using client.tools.create; this performs no I/O. */
-  definitions(): Array<{ name: string; kind: 'client'; description?: string; parameters: LocalTool['parameters']; timeout_seconds: number }> {
-    return [...this.#tools.values()].map(({ definition: d }) => ({ name: d.name, kind: 'client', description: d.description, parameters: structuredClone(d.parameters), timeout_seconds: d.timeoutSeconds ?? 120 }));
+  definitions(): Array<{ name: string; kind: 'client'; description?: string; parameters: LocalTool['parameters']; timeout_seconds: number; pii?: ToolPIIPolicy }> {
+    return [...this.#tools.values()].map(({ definition: d }) => ({ name: d.name, kind: 'client', description: d.description, parameters: structuredClone(d.parameters), timeout_seconds: d.timeoutSeconds ?? 120, ...(d.pii !== undefined ? { pii: structuredClone(d.pii) } : {}) }));
   }
 }
 export type ToolState = 'claimed' | 'completed' | 'submitted' | 'ambiguous' | 'resolved' | 'abandoned';
 export interface ToolRecord {
   state: ToolState; fingerprint: string; chatId: string; turnId: string; callId: string;
-  taskId?: string; output?: string; isError?: boolean;
+  taskId?: string; output?: string; isError?: boolean; piiFields?: string[];
 }
 /** Validate persisted JSON before treating it as an execution barrier or changing it.
  * Keys are the opaque values returned by ClientToolRunner.key (or its turn barriers).
@@ -74,6 +78,7 @@ export function assertToolRecord(key: string, value: unknown, turnId?: string): 
   if (record.taskId !== undefined && (typeof record.taskId !== 'string' || !record.taskId)) fail();
   const hasOutput = Object.hasOwn(record, 'output'), hasError = Object.hasOwn(record, 'isError');
   if (hasOutput !== hasError || (hasOutput && (typeof record.output !== 'string' || !record.output || Buffer.byteLength(record.output, 'utf8') > 131_072 || typeof record.isError !== 'boolean'))) fail();
+  if (record.piiFields !== undefined && (!hasOutput || !Array.isArray(record.piiFields) || record.piiFields.some(p=>typeof p !== 'string' || !p.startsWith('/')) || new Set(record.piiFields).size !== record.piiFields.length)) fail();
   if (['completed', 'submitted', 'ambiguous'].includes(record.state as string) && !hasOutput) fail();
   if ((record.state === 'claimed' && hasOutput) || (barrier && (record.state !== 'abandoned' || record.fingerprint !== '' || hasOutput))) fail();
 }
@@ -109,7 +114,7 @@ export class MemoryToolStateStore implements ToolStateStore {
 export interface ToolRunnerOptions {
   /** Stable, non-secret account + deployment namespace. Never use an API key here. */
   scope: string; store: ToolStateStore; registry: ClientToolRegistry; verifier: ToolRequestVerifier;
-  submit: (chatId: string, body: { call_id: string; output: string; is_error: boolean }, options: RequestOptions) => Promise<void>;
+  submit: (chatId: string, body: { call_id: string; output: string; is_error: boolean; pii_fields?: string[] }, options: RequestOptions) => Promise<void>;
   concurrency?: number; maxPending?: number; signal?: AbortSignal; onObservation?: (event: Observation) => void;
 }
 interface Job { taskId?: string; key: string; fingerprint: string; event: KnownEvent<'agent.tool.request'>; controller: AbortController; admitted: number; }
@@ -254,7 +259,7 @@ export class ClientToolRunner {
       }
       signal.throwIfAborted();
       const remaining = job.admitted + (registered?.timeoutMs ?? 108_000) - Date.now();
-      let result: { output: string; isError: boolean };
+      let result: { output: string; isError: boolean; piiFields?: string[] };
       if (remaining <= 0) result = controlled('tool_timeout');
       else if (!registered) result = controlled('unknown_tool');
       else if (!registered.validate(event.data.args)) result = controlled('invalid_arguments');
@@ -262,9 +267,11 @@ export class ClientToolRunner {
         timer = setTimeout(() => timeout.abort(new DOMException('Local tool deadline exceeded', 'TimeoutError')), remaining);
         try {
           handler = Promise.resolve().then(() => { signal.throwIfAborted(); return registered.definition.handler(event.data.args, { signal, chatId: event.chat_id, turnId: event.turn_id!, ...(taskId ? { taskId } : {}), callId: event.data.call_id, idempotencyKey: key }); });
-          const value = await abortable(handler, signal);
+          const returned = await abortable(handler, signal);
+          const piiFields = returned instanceof PIIToolOutput ? selectedPIIFields(returned, registered.definition.pii) : [];
+          const value = returned instanceof PIIToolOutput ? returned.value : returned;
           const output = typeof value === 'string' ? value : JSON.stringify(value);
-          result = typeof output !== 'string' ? controlled('invalid_output') : output.length === 0 ? controlled('empty_output') : Buffer.byteLength(output, 'utf8') > 131_072 ? controlled('output_too_large') : { output, isError: false };
+          result = typeof output !== 'string' ? controlled('invalid_output') : output.length === 0 ? controlled('empty_output') : Buffer.byteLength(output, 'utf8') > 131_072 ? controlled('output_too_large') : { output, isError: false, ...(piiFields.length ? { piiFields } : {}) };
         } catch { if (job.controller.signal.aborted || this.#abort.signal.aborted || this.#options.signal?.aborted) throw signal.reason; result = controlled(timeout.signal.aborted ? 'tool_timeout' : 'handler_error'); }
       }
       clearTimeout(timer);
@@ -273,7 +280,7 @@ export class ClientToolRunner {
       const deliverySignal = AbortSignal.any([job.controller.signal, this.#abort.signal, ...(this.#options.signal ? [this.#options.signal] : [])]);
       deliverySignal.throwIfAborted();
       try {
-        await this.#options.submit(event.chat_id, { call_id: event.data.call_id, output: result.output, is_error: result.isError }, { signal: deliverySignal });
+        await this.#options.submit(event.chat_id, { call_id: event.data.call_id, output: result.output, is_error: result.isError, ...(result.piiFields?.length ? { pii_fields: result.piiFields } : {}) }, { signal: deliverySignal });
         await this.#options.store.transition(key, ['completed'], { state: 'submitted' });
       } catch (error) {
         // A 409/404 or dropped response never proves successful delivery. Wait for the matching result or reconcile.
