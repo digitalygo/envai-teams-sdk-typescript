@@ -143,7 +143,7 @@ export type ChatAttachmentResource = { "data": ChatAttachment; [key: string]: un
 export type ChatAttachmentCollection = { "data": { "attachments": Array<ChatAttachment>; [key: string]: unknown }; [key: string]: unknown };
 export type ChatAttachmentUploadRequest = { "file": Blob; "mode"?: "native" | "protected_text" };
 export type ChatMessageRequest = ({ "message": string; "attachment_ids"?: Array<string>; "model"?: string; "strict_model"?: boolean; "anonymize"?: boolean; "dictionary"?: { [key: string]: string }; "protected_context"?: ProtectedContextInput; "tool_pii_fields"?: { [key: string]: ToolPIISelection }; "resume_after_seq"?: number; [key: string]: unknown });
-export type ChatMessageAccepted = { "status": "accepted"; "turn_id": string; "attachment_ids"?: Array<string>; "anonymize"?: true; [key: string]: unknown };
+export type ChatMessageAccepted = { "status": "accepted"; "turn_id": string; "attachment_ids"?: Array<string>; "anonymize"?: true; "client_turn_context_digest"?: string; [key: string]: unknown };
 export type DictionaryRecoveryResponse = (ChatDictionaryResponse | TurnDictionaryResponse);
 export type ChatDictionaryResponse = { "chat_id": string; "dictionary": PIIDictionary; "dictionary_revision": number };
 export type TurnDictionaryResponse = { "chat_id": string; "turn_id": string; "dictionary_delta": PIIDictionary; "dictionary_revision": number };
@@ -193,7 +193,7 @@ export type CompletionCollection = { "data": Array<Completion>; "links": { "firs
 export type Agent = { "id": string; "project_id": string; "created_by_user_id": string | null; "name": string; "description": string | null; "system_prompt": string; "model": string | null; "mode": "primary" | "subagent"; "tools_enabled": Array<AgentTool>; "external_tools_enabled": Array<AgentTool>; "permissions": { [key: string]: unknown }; "can_write_knowledge": boolean; "can_write_skills": boolean; "config": { [key: string]: unknown }; "created_at": string; "updated_at": string; [key: string]: unknown };
 export type AgentResource = { "data": Agent; [key: string]: unknown };
 export type AgentCollection = { "data": Array<Agent>; [key: string]: unknown };
-export type AgentCreateRequest = { "name": string; "description"?: string | null; "system_prompt": string; "model"?: string | null; "mode": "primary" | "subagent"; "tools_enabled"?: Array<AgentTool>; "external_tools_enabled"?: Array<AgentTool>; "permissions"?: { [key: string]: unknown }; "can_write_knowledge"?: boolean; "can_write_skills"?: boolean; "config"?: { [key: string]: unknown }; [key: string]: unknown };
+export type AgentCreateRequest = ({ "name": string; "description"?: string | null; "system_prompt": string; "model"?: string | null; "mode": "primary" | "subagent"; "tools_enabled"?: Array<AgentTool>; "external_tools_enabled"?: Array<AgentTool>; "permissions"?: { [key: string]: unknown }; "can_write_knowledge"?: boolean; "can_write_skills"?: boolean; "config"?: { [key: string]: unknown }; [key: string]: unknown });
 export type AgentUpdateRequest = ({ "name"?: string; "description"?: string | null; "system_prompt"?: string; "model"?: string | null; "mode"?: "primary" | "subagent"; "tools_enabled"?: Array<AgentTool>; "external_tools_enabled"?: Array<AgentTool>; "permissions"?: { [key: string]: unknown }; "can_write_knowledge"?: boolean; "can_write_skills"?: boolean; "config"?: { [key: string]: unknown }; [key: string]: unknown } & ({ "name": string } | { "description": string | null } | { "system_prompt": string } | { "model": string | null } | { "mode": "primary" | "subagent" } | { "tools_enabled": Array<AgentTool> } | { "external_tools_enabled": Array<AgentTool> } | { "permissions": { [key: string]: unknown } } | { "can_write_knowledge": boolean } | { "can_write_skills": boolean } | { "config": { [key: string]: unknown } }));
 export type AgentTool = { "name": string; [key: string]: unknown };
 export type Team = { "id": string; "project_id": string; "created_by_user_id": string | null; "name": string; "description": string | null; "orchestrator_id": string; "members": Array<TeamMember>; "created_at": string; "updated_at": string; [key: string]: unknown };
@@ -266,6 +266,9 @@ export type ToolPIIFieldMode = "none" | "required" | "optional";
 export type ToolPIIFieldMap = { [key: string]: ToolPIIFieldMode };
 export type ToolPIIPolicy = { "input"?: ToolPIIFieldMap; "output"?: ToolPIIFieldMap };
 export type ToolPIISelection = { "input"?: Array<string>; "output"?: Array<string> };
+export type ClientTurnTool = { "name": string; "description": string; "parameters": { "type": "object"; [key: string]: unknown }; "timeout_seconds"?: number };
+export type ClientTurnContext = { "system_prompt": string; "tools": Array<ClientTurnTool> };
+export type ChatMessageWithModelRequest = ({ "message": string; "model": string; "reasoning_effort"?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"; "context_digest"?: string; "client_turn_context": ClientTurnContext; "context_summary"?: true; "max_output_tokens"?: number; "anonymize"?: false });
 /** @deprecated Tools are project-scoped; use ProjectTool. */
 export type UserTool = ProjectTool;
 /** @deprecated Tools are project-scoped; use ProjectToolCreateRequest. */
@@ -636,6 +639,8 @@ export type ReleaseBillingParams = { "reservation_id": string; body: InternalBil
 export type ReleaseBillingResult = { "reservation_id": string; "status": "released" };
 export type RecoverProtectedContextParams = { "chat_id": string; "turn_id": string };
 export type RecoverProtectedContextResult = ProtectedContextResponse;
+export type SendChatMessageWithModelParams = { "chat_id": string; "idempotencyKey"?: string; body: ChatMessageWithModelRequest };
+export type SendChatMessageWithModelResult = ChatMessageAccepted;
 /** @deprecated Use CreateProjectToolParams. */
 export type CreateUserToolParams = CreateProjectToolParams;
 /** @deprecated Use CreateProjectToolResult. */
@@ -846,6 +851,8 @@ export class GeneratedClient {
  getProjectLogs(params: GetProjectLogsParams, options: RequestOptions = {}): Promise<GetProjectLogsResult> { return this.transport.request(operations.getProjectLogs, params, options); }
  /** Recover the certified protected conversation context */
  recoverProtectedContext(params: RecoverProtectedContextParams, options: RequestOptions = {}): Promise<RecoverProtectedContextResult> { return this.transport.request(operations.recoverProtectedContext, params, options); }
+ /** Send a message with a required exact model override */
+ sendChatMessageWithModel(params: SendChatMessageWithModelParams, options: RequestOptions = {}): Promise<SendChatMessageWithModelResult> { return this.transport.request(operations.sendChatMessageWithModel, params, options); }
  /** @deprecated Use createProjectTool; tools now belong to the key project, not the user. */
  createUserTool(params: CreateProjectToolParams, options: RequestOptions = {}): Promise<CreateProjectToolResult> { return this.createProjectTool(params, options); }
  /** @deprecated Use listProjectTools; tools now belong to the key project, not the user. */
@@ -859,7 +866,7 @@ export class GeneratedClient {
  readonly attachments = { upload: this.uploadChatAttachment.bind(this), list: this.listChatAttachments.bind(this), get: this.getChatAttachment.bind(this), retry: this.retryChatAttachment.bind(this), delete: this.deleteChatAttachment.bind(this), download: this.downloadChatAttachment.bind(this) };
  readonly workspaces = { create: this.createWorkspace.bind(this), list: this.listWorkspaces.bind(this), get: this.getWorkspace.bind(this), update: this.updateWorkspace.bind(this), delete: this.deleteWorkspace.bind(this) };
  readonly tools = { create: this.createProjectTool.bind(this), list: this.listProjectTools.bind(this), get: this.getProjectTool.bind(this), update: this.updateProjectTool.bind(this), delete: this.deleteProjectTool.bind(this) };
- readonly chats = { create: this.createChat.bind(this), list: this.listChats.bind(this), get: this.getChat.bind(this), update: this.updateChat.bind(this), delete: this.deleteChat.bind(this), sendMessage: this.sendChatMessage.bind(this), recoverDictionary: this.recoverChatDictionary.bind(this), recoverProtectedContext: this.recoverProtectedContext.bind(this), eventsResponse: this.streamChatEvents.bind(this), cancel: this.cancelChatTurn.bind(this), steer: this.steerChatTurn.bind(this), submitToolOutput: this.resolveChatTool.bind(this), submitApproval: this.resolveChatApproval.bind(this), deliver: this.deliverWorkflowResult.bind(this), delegate: this.delegateToTeam.bind(this), task: this.getDetachedTask.bind(this), cancelTask: this.cancelDetachedTask.bind(this), classifyPhase: this.classifyPhase.bind(this), classifyChoice: this.classifyChoice.bind(this), startJob: this.startIndependentJob.bind(this), fork: this.forkChat.bind(this), restore: this.restoreChat.bind(this) };
+ readonly chats = { create: this.createChat.bind(this), list: this.listChats.bind(this), get: this.getChat.bind(this), update: this.updateChat.bind(this), delete: this.deleteChat.bind(this), sendMessage: this.sendChatMessage.bind(this), sendMessageWithModel: this.sendChatMessageWithModel.bind(this), recoverDictionary: this.recoverChatDictionary.bind(this), recoverProtectedContext: this.recoverProtectedContext.bind(this), eventsResponse: this.streamChatEvents.bind(this), cancel: this.cancelChatTurn.bind(this), steer: this.steerChatTurn.bind(this), submitToolOutput: this.resolveChatTool.bind(this), submitApproval: this.resolveChatApproval.bind(this), deliver: this.deliverWorkflowResult.bind(this), delegate: this.delegateToTeam.bind(this), task: this.getDetachedTask.bind(this), cancelTask: this.cancelDetachedTask.bind(this), classifyPhase: this.classifyPhase.bind(this), classifyChoice: this.classifyChoice.bind(this), startJob: this.startIndependentJob.bind(this), fork: this.forkChat.bind(this), restore: this.restoreChat.bind(this) };
  readonly chatCrons = { list: this.listChatCrons.bind(this), get: this.getChatCron.bind(this), update: this.updateChatCron.bind(this), delete: this.deleteChatCron.bind(this) };
  readonly completions = { list: this.listCompletions.bind(this), get: this.getCompletion.bind(this) };
  readonly projectSkills = { list: this.listProjectSkills.bind(this), create: this.createProjectSkill.bind(this), get: this.getProjectSkill.bind(this), update: this.updateProjectSkill.bind(this), delete: this.deleteProjectSkill.bind(this) };

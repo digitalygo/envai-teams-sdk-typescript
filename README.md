@@ -361,3 +361,7 @@ const analytics = await client.projectAnalytics(projectId, { from: "2026-10-01",
 ```
 
 Key behavior: repeated filters are sent as `types[]`, `workspace_ids[]` and `api_key_ids[]`; pagination is local and ignores response links; usage amounts are exact decimal strings and unknown values stay `null`; workspace and chat deletion return `200` with pending cleanup intents, not a physical purge; cron and skill deletion return `204`. Mutations are never retried, and 409, 402 (`PaymentRequiredError`) and 503 (`ServerError`, including provider configuration errors) reach the caller as typed errors. These statements concern the project-key client; human administration and company financial operations use the separate `HumanSessionClient`. See the [API reference](docs/api-reference.md#project-resources) for signatures and validation.
+
+### Client-owned exact-model turns
+
+`client.chats.sendMessageWithModel({chat_id, body, idempotencyKey})` is the ATP v3 helper for `ChatMessageWithModelRequest`. Use a standalone opted-in agent with `client_turn_context_v1: true` and an empty system prompt; pass the exact `ClientTurnContext` and its `ClientTurnTool` declarations. The SDK freezes the submitted context, checks the advertised feature, requires an idempotency key and verifies `client_turn_context_digest` against RFC 8785 SHA-256 before returning the acknowledgement. The existing message helper is unchanged for ordinary/native/attachment/protected flows. This narrow public contract overlay is pinned to Envai Teams commit `4f3257af2b90e408c03dd8a2ed10cc58ea946975`.

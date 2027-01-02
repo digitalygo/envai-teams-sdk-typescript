@@ -6,10 +6,15 @@
     "source_sha256": "4c5214057eca84599df624772031ff1deb559d80c3fb9e6c02caba3e5000d077",
     "sha256": "b35d64cab4a19b2c032ab86b5313928de6434445311f2b1b8753cd3089a02fa6"
   },
+  "client_turn_context_overlay": {
+    "source_commit": "4f3257af2b90e408c03dd8a2ed10cc58ea946975",
+    "source_sha256": "44cdcdfea4e27f3dd80193b5a95f2ad014e9c4d535ba0bb08583e790372d8210",
+    "sha256": "9321c4342261e96b5cae255b198089a83ed0e9754ec16a10036d226d1c6272a0"
+  },
   "apiVersion": "3.0.0",
   "atpVersion": 3,
-  "operationCount": 94,
-  "fullOperationCount": 151,
+  "operationCount": 95,
+  "fullOperationCount": 152,
   "extendedOperationCount": 115,
   "extendedOperationCounts": {
     "human": 100,
@@ -21,7 +26,7 @@
     "createImageGeneration",
     "uploadImage"
   ],
-  "serverOperationCount": 151,
+  "serverOperationCount": 152,
   "unsupportedOperations": [
     "createApiKey",
     "listApiKeys",
@@ -77,8 +82,8 @@
       "snapshot_path": "contracts/openapi.json",
       "source_repository_path": "packages/contracts/openapi.yaml",
       "origin": "Generated JSON representation of the pinned OpenAPI YAML; not an upstream repository file.",
-      "bytes": 720655,
-      "sha256": "aeb9f76fa762241d17299cbd6f4f413a21a5c910358f429d257abb9ad74e0e26"
+      "bytes": 733773,
+      "sha256": "0c929c15f164a058c16f25a441126b3f91638eafdd36d7b3d36023d15854784a"
     }
   },
   "shared_fixtures": {

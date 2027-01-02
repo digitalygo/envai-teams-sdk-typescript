@@ -9799,6 +9799,110 @@
           }
         }
       }
+    },
+    "/atp/v3/chats/{chat_id}/messages-with-model": {
+      "post": {
+        "operationId": "sendChatMessageWithModel",
+        "summary": "Send a message with a required exact model override",
+        "description": "Dedicated turn-admission route matching `POST /atp/v3/chats/{chat_id}/messages` while requiring an explicit non-empty `model` field (`422 validation_error` / `invalid_model` when omitted). Leaves the plain legacy `POST /atp/v3/chats/{chat_id}/messages` route intact for callers where `model` is optional.\n",
+        "tags": [
+          "Chat execution"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ChatId"
+          },
+          {
+            "$ref": "#/components/parameters/ContractVersion"
+          },
+          {
+            "$ref": "#/components/parameters/NativeTasksExtension"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[!-~]+$"
+            },
+            "description": "Required with attachment_ids, context_digest, context_summary, protected_context, resume_after_seq, client_turn_context, or nonempty tool_pii_fields; reuse on deliberate retry to recover the exact accepted turn."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageWithModelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Message accepted, turn started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON body or unsupported contract selector",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthenticatedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "Turn in progress, changed idempotency policy, or fresh/imported/protected context conflict (protected_context_conflict).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Missing or invalid model, validation failure, or protected context (invalid_protected_context) or policy error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "$ref": "#/components/responses/ContractUpgradeRequired"
+          },
+          "503": {
+            "description": "Gateway draining or Teams model catalog unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16547,6 +16651,11 @@
             "type": "boolean",
             "const": true,
             "description": "Present and true when the accepted turn has privacy protection enabled."
+          },
+          "client_turn_context_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Echo of canonical client turn context SHA-256 digest, including matching replay."
           }
         }
       },
@@ -16947,7 +17056,7 @@
           },
           "features": {
             "type": "array",
-            "description": "Optional protocol features implemented by the server. Require `delegated_job_lifecycle` before enabling workflows that use complete delegated-job outcomes; `cross_team_delegation` alone is insufficient. `chat_attachment_ocr_pii` advertises protected OCR for supported attachments on `anonymize: true` turns. It requires chat attachments and protected OCR to be enabled, with an OCR resolver and PII service configured. It does not add a public upload mode. `chat_attachment_direct_text_pii` advertises protected direct text for canonical TXT and Markdown attachments on `anonymize: true` turns. It requires chat attachments and the direct-text flag to be enabled on both planes, with a direct-text resolver and PII service configured, and is off by default. It is independent of OCR, creates no OCR attempt or charge for TXT or Markdown, and does not add a public upload mode.",
+            "description": "Optional protocol features implemented by the server. `turn_reasoning_effort_override` advertises exact-model per-message root effort selection. `turn_max_output_tokens_override` advertises exact-model root output limits. `client_context_import_v1` and `client_context_summary_v1` advertise plain durable context import and a tool-free fresh-chat summary when signed client-tool scope and durable admission are configured. `client_turn_context_v1` advertises immutable per-turn prompt and inline signed client tools on opt-in standalone client-only agents. `agent_set_chat_title_permission` advertises the ATP v3 primary-agent opt-out of automatic title inference and runtime title mutation, along with initial chat title support in the control-plane create request. Require `delegated_job_lifecycle` before enabling workflows that use complete delegated-job outcomes; `cross_team_delegation` alone is insufficient. `chat_attachment_ocr_pii` advertises protected OCR for supported attachments on `anonymize: true` turns. It requires chat attachments and protected OCR to be enabled, with an OCR resolver and PII service configured. It does not add a public upload mode. `chat_attachment_direct_text_pii` advertises protected direct text for canonical TXT and Markdown attachments on `anonymize: true` turns. It requires chat attachments and the direct-text flag to be enabled on both planes, with a direct-text resolver and PII service configured, and is off by default. It is independent of OCR, creates no OCR attempt or charge for TXT or Markdown, and does not add a public upload mode. `protected_client_context_v1` advertises client-held certified anonymized history and chat-local dictionary recovery. `tool_pii_policy_v1` advertises field-level opt-in tool anonymization, with none as default. ATP v3 with native tasks may advertise local-first operations and delegations. The client_inference_relay feature is advertised when the foreground relay is enabled.",
             "items": {
               "type": "string",
               "examples": [
@@ -18649,7 +18758,6 @@
           },
           "system_prompt": {
             "type": "string",
-            "minLength": 1,
             "description": "System prompt of the agent"
           },
           "model": {
@@ -18699,9 +18807,39 @@
           "config": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Free form agent configuration, default empty object. Must not contain `max_tokens` at any nesting depth.\n"
+            "description": "Free form agent configuration, default empty object. Must not contain `max_tokens` at any nesting depth. The client_turn_context_v1 flag, if present, must be true and the sole config entry; the primary agent has an empty prompt, null model, no tools or write privileges and all server permissions explicitly false. Fixed at creation.\n"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "config"
+              ],
+              "properties": {
+                "config": {
+                  "required": [
+                    "client_turn_context_v1"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "system_prompt": {
+                  "const": ""
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "system_prompt": {
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       },
       "AgentUpdateRequest": {
         "type": "object",
@@ -18781,7 +18919,6 @@
           },
           "system_prompt": {
             "type": "string",
-            "minLength": 1,
             "description": "System prompt of the agent"
           },
           "model": {
@@ -18831,7 +18968,7 @@
           "config": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Free form agent configuration, default empty object. Must not contain `max_tokens` at any nesting depth.\n"
+            "description": "Free form agent configuration, default empty object. Must not contain `max_tokens` at any nesting depth. The client_turn_context_v1 flag, if present, must be true and the sole config entry; the primary agent has an empty prompt, null model, no tools or write privileges and all server permissions explicitly false. Fixed at creation.\n"
           }
         }
       },
@@ -21990,6 +22127,190 @@
           }
         },
         "description": "Select declared optional fields for the current turn only; required cannot be disabled."
+      },
+      "ClientTurnTool": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "description",
+          "parameters"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "Unique within this turn; reserved native tool names prohibited."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 16384
+          },
+          "parameters": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "object"
+              }
+            },
+            "additionalProperties": true,
+            "description": "JSON Schema object, at most 128 KiB UTF-8 encoded."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "default": 120
+          }
+        }
+      },
+      "ClientTurnContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "system_prompt",
+          "tools"
+        ],
+        "description": "Immutable exact prompt and client tool declarations for one turn and its continuations; at most 768 KiB encoded and 512 KiB prompt.",
+        "properties": {
+          "system_prompt": {
+            "type": "string",
+            "maxLength": 524288,
+            "description": "Complete client-composed system prompt, not stored as agent configuration."
+          },
+          "tools": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "$ref": "#/components/schemas/ClientTurnTool"
+            }
+          }
+        }
+      },
+      "ChatMessageWithModelRequest": {
+        "type": "object",
+        "description": "Exact-model message request, derived by expanding ChatMessageWithModelRequest from the pinned Teams schema; model is required. The SDK helper intentionally supports only client-owned turn admission; existing protected/native/attachment operations remain on the ordinary message helper.",
+        "dependentRequired": {
+          "reasoning_effort": [
+            "model"
+          ],
+          "context_digest": [
+            "model"
+          ],
+          "context_summary": [
+            "model"
+          ],
+          "max_output_tokens": [
+            "model"
+          ],
+          "client_turn_context": [
+            "model"
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "client_turn_context"
+              ]
+            },
+            "then": {
+              "properties": {
+                "attachment_ids": {
+                  "maxItems": 0
+                },
+                "anonymize": {
+                  "const": false
+                },
+                "dictionary": {
+                  "maxProperties": 0
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "protected_context"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "resume_after_seq"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "tool_pii_fields"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "required": [
+          "message",
+          "model",
+          "client_turn_context"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "User message, becomes the turn input",
+            "example": "Summarize the last week of traffic"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "pattern": "^[\t-\r    -     　]|[\t-\r    -     　]$"
+            },
+            "description": "Optional per-turn model override (advertised by the additive turn_model_override capability for clients meeting both old and new deployments, not a server-enforced precondition or mandatory negotiation switch for existing callers). Exact case-sensitive nonempty llm catalog id that pins this turn. Omitted keeps the configured or default cascade. No trimming, coercion, normalization, prefix stripping, provider, host or route selection is applied.",
+            "example": "vendor/not-in-client-list"
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "enum": [
+              "default",
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "description": "Optional root-only per-message effort for exact model on managed OpenRouter. Omitted preserves agent configuration; default explicitly selects upstream default. Concrete levels must appear in reasoning_efforts. Unsupported selections return 422 before admission."
+          },
+          "context_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Required on the first exact-model turn consuming an imported context receipt, with Idempotency-Key. Omitted on subsequent turns except matching accepted replay. Never combined with context_summary or anonymization/attachments."
+          },
+          "client_turn_context": {
+            "$ref": "#/components/schemas/ClientTurnContext",
+            "description": "Exact-model ATP v3 messages-with-model only, for a standalone opt-in client_turn_context_v1 agent. Requires Idempotency-Key and capability. Never combined with attachments, PII, native task execution, or external server inference; native-tasks-v1 transport negotiation is acknowledged without enabling native task execution; context_summary requires empty tools."
+          },
+          "context_summary": {
+            "type": "boolean",
+            "const": true,
+            "description": "Explicit standalone fresh-chat summary, exact model, Idempotency-Key and tool-free dedicated team required. 8 MiB hard request limit and catalog context estimate; no attachments, digest or anonymization. Omit for all ordinary turns."
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional positive explicit root output limit, exact model and literal max_tokens support on the managed OpenRouter route required; may not exceed known max_completion_tokens. Omission retains existing behavior, unsupported choices return 422."
+          },
+          "anonymize": {
+            "const": false,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "responses": {

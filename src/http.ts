@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { canonicalize } from './security.js';
 import { validateChoiceRequest, validateNativeCorrelation } from './native-contract.js';
 import type { ChoiceClassificationRequest } from './generated.js';
 import { CompatibilityError, hasCapabilityFeature, validateBackgroundRequest, validateResponse, validateHttpRequest, validateHttpResponse, type ContractVersion } from './contract.js';
@@ -161,8 +163,12 @@ export class HttpTransport {
     const protectedRecovery = operation.id === 'recoverProtectedContext';
     const recovery = operation.id === 'recoverChatDictionary' || protectedRecovery;
     const message = operation.id === 'sendChatMessage';
+    const clientTurn = operation.id === 'sendChatMessageWithModel';
     if (recovery && this.contractVersion !== 3) throw new CompatibilityError('Dictionary recovery requires contract 3');
     const wireMessage = message ? JSON.stringify(values.body) : undefined;
+    const clientTurnWire = clientTurn ? JSON.stringify(values.body) : undefined;
+    const clientTurnBody = clientTurnWire === undefined ? undefined : JSON.parse(clientTurnWire) as Record<string, unknown>;
+    const clientTurnDigest = clientTurnBody ? createHash('sha256').update(canonicalize(clientTurnBody.client_turn_context)).digest('hex') : undefined;
     const protectedMessage = message && prepareMessagePrivacy(wireMessage, values.body, values);
     const submittedMessage = message && wireMessage !== undefined ? JSON.parse(wireMessage) as Record<string,unknown> : undefined;
     const hasProtectedContext = submittedMessage !== undefined && (Object.hasOwn(submittedMessage, 'protected_context') || Object.hasOwn(submittedMessage, 'resume_after_seq'));
@@ -208,12 +214,12 @@ export class HttpTransport {
      * a params view whose body is the captured snapshot, so no later step re-reads the caller's
      * body accessors.
      */
-    const requestBody: unknown = attachmentUpload ?? values.body;
-    const validationParams: Record<string, unknown> = attachmentUpload
+    const requestBody: unknown = clientTurnBody ?? attachmentUpload ?? values.body;
+    const validationParams: Record<string, unknown> = attachmentUpload || clientTurnBody
       ? Object.defineProperty(Object.create(values), 'body', { value: requestBody, enumerable: true, writable: true, configurable: true })
       : values;
     if (recoveryScope) validateHttpRequest(operation.id, recoveryScope, this.contractVersion);
-    if (!protectedMessage && (this.strictValidation || projectResource)) validateHttpRequest(operation.id, validationParams, this.contractVersion);
+    if (!protectedMessage && (this.strictValidation || projectResource || clientTurn)) validateHttpRequest(operation.id, validationParams, this.contractVersion);
     validateBackgroundRequest(operation.id, requestBody);
     if (operation.id === "classifyChoice") validateChoiceRequest(requestBody as ChoiceClassificationRequest);
     const sourceMode = operation.id === 'uploadWikiSource' ? sourceProcessing((requestBody as { processing?: unknown } | undefined)?.processing) : undefined;
@@ -293,8 +299,9 @@ export class HttpTransport {
           else if (value !== undefined && value !== null) data.append(key, typeof value === 'string' ? value : JSON.stringify(value));
         }
         headers.delete('content-type'); body = data;
-      } else { headers.set('content-type', 'application/json'); body = message ? wireMessage : JSON.stringify(requestBody); }
+      } else { headers.set('content-type', 'application/json'); body = clientTurn ? clientTurnWire : message ? wireMessage : JSON.stringify(requestBody); }
     }
+    if (clientTurn && !/^[!-~]{1,255}$/.test(headers.get('Idempotency-Key') ?? '')) throw new ProtocolError('Client turn context requires Idempotency-Key');
     if (hasProtectedContext && !headers.has('Idempotency-Key')) throw new ProtocolError('Protected context requires Idempotency-Key');
     if (attachmentIds.length && !headers.has('Idempotency-Key')) throw new TypeError('Attachment messages require Idempotency-Key');
     let independentJobs = false;
@@ -302,6 +309,7 @@ export class HttpTransport {
       const capabilities = await this.negotiate(options);
       independentJobs = hasCapabilityFeature(capabilities.features, "independent_jobs");
       const required = [backgroundFeature];
+      if (clientTurn) required.push('client_turn_context_v1');
       if (privateOperation) required.push('pii_anonymization');
       if (protectedRecovery || hasProtectedContext) required.push('protected_client_context_v1');
       if (toolPIIRequested) required.push('tool_pii_policy_v1');
@@ -372,6 +380,10 @@ export class HttpTransport {
         if (operation.mode === 'empty') return undefined as T;
         let data: unknown;
         try { data = await response.json(); } catch { throw new ProtocolError('Invalid JSON response'); }
+        if (clientTurn) {
+          if (response.status !== 202 || (data as {client_turn_context_digest?:unknown})?.client_turn_context_digest !== clientTurnDigest) throw new ProtocolError('Invalid client turn context acceptance');
+          validateHttpResponse(operation.id, response.status, data, this.contractVersion);
+        }
         // The capability alone is not enough: an old control plane ignores the mode field, so an
         // explicit protected_text upload is confirmed only when the answer echoes that exact mode.
         // Anything else is an unconfirmed mutation that is never retried and never downgraded.

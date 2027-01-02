@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -205,7 +206,7 @@ test('truncated finite legacy SSE tail is an atomic protocol error',async()=>{
 });
 test('shared schemas match the verified backend Git tree byte-for-byte',async()=>{
  const {createHash}=await import('node:crypto');const manifest=JSON.parse(readFileSync(new URL('../contracts/manifest.json',import.meta.url),'utf8'));
- assert.equal(manifest.commit,'3d0ea93c37c311d37311a352781117978d7c27b7');assert.equal(manifest.operationCount,94);assert.equal(manifest.serverOperationCount,151);assert.equal(manifest.atpVersion,3);
+ assert.equal(manifest.commit,'3d0ea93c37c311d37311a352781117978d7c27b7');assert.equal(manifest.operationCount,95);assert.equal(manifest.serverOperationCount,152);assert.equal(manifest.atpVersion,3);
  assert.equal(manifest.sha256['events-v2.json'],'88d41835f88c0cc4ad071b06ed4623882c6b64144baf312c4a095504c98cd7d6');
  assert.equal(createHash('sha256').update(readFileSync(new URL('../contracts/openapi-v2.json',import.meta.url))).digest('hex'),'bbe7fcc23415e25012fdb88f1931fd8d12a96f7884de8d58c875459a557c5155');
  assert.deepEqual(Object.keys(manifest.sources).sort(),['events-v2.json','events.json','openapi.yaml','smidja-native.json','terminal-snapshot.json','wiki.json']);
@@ -333,4 +334,14 @@ test('feature advertisement guard accepts strict maps and rejects malformed shap
  assert.equal(isCapabilityFeatures({wiki_original_sources:true}),true);
  assert.equal(isCapabilityFeatures([1]),false);
  assert.equal(isCapabilityFeatures({wiki_original_sources:1}),false);
+});
+
+
+test('client turn overlay records exact source and narrow scope',()=>{
+ const raw=readFileSync(new URL('../contracts/client-turn-context-overlay.json',import.meta.url));
+ const overlay=JSON.parse(raw);const manifest=JSON.parse(readFileSync(new URL('../contracts/manifest.json',import.meta.url),'utf8'));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),manifest.client_turn_context_overlay.sha256);
+ assert.equal(overlay.source_commit,manifest.client_turn_context_overlay.source_commit);
+ assert.equal(overlay.source_sha256,manifest.client_turn_context_overlay.source_sha256);
+ assert.deepEqual(Object.keys(overlay.paths),['/atp/v3/chats/{chat_id}/messages-with-model']);
 });

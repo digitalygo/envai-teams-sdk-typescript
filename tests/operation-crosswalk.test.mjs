@@ -118,7 +118,7 @@ test('shared operation inventory identity', () => {
   assert.equal(inventory.summary.wire_operations, 90);
   assert.deepEqual(inventory.summary.no_wire_stubs, ['createApiKey', 'listApiKeys', 'deleteApiKey']);
   assert.deepEqual(inventory.summary.by_auth_class, { project_api_key: 84, public: 3, session_only_no_wire_stub: 3, local_environment_only: 1, signed_url: 1, provider_callback: 1 });
-  assert.deepEqual(inventory.operations.map(entry => entry.id).sort(), Object.keys(operations).filter(id=>id!=='recoverProtectedContext').sort());
+  assert.deepEqual(inventory.operations.map(entry => entry.id).sort(), Object.keys(operations).filter(id=>!['recoverProtectedContext','sendChatMessageWithModel'].includes(id)).sort());
 });
 
 for (const entry of inventory.operations) {

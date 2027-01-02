@@ -2294,6 +2294,39 @@ export const operations = {
     "bodyRequired": false,
     "mode": "json",
     "unwrap": false
+  },
+  "sendChatMessageWithModel": {
+    "id": "sendChatMessageWithModel",
+    "method": "POST",
+    "path": "/atp/v3/chats/{chat_id}/messages-with-model",
+    "public": false,
+    "origin": false,
+    "parameters": [
+      {
+        "name": "chat_id",
+        "in": "path",
+        "required": true
+      },
+      {
+        "name": "X-Envai-Contract-Version",
+        "in": "header",
+        "required": true
+      },
+      {
+        "name": "X-Envai-Extensions",
+        "in": "header",
+        "required": false
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false
+      }
+    ],
+    "bodyMime": "application/json",
+    "bodyRequired": true,
+    "mode": "json",
+    "unwrap": false
   }
 } as const satisfies Record<string, Operation>;
 export const extendedOperations = {
